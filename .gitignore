@@ -34,3 +34,6 @@ auth.json
 settings.local.json
 *.pem
 *.key
+
+# Firebase sign-in settings for this build (docs/PROFILES.md); the example file is tracked
+firebase.config.json

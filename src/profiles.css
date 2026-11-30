@@ -1,0 +1,22 @@
+/* Profiles on the home screen: Sign in with Google, the signed-in account, Guest designs to copy across. */
+.account { display: flex; align-items: center; gap: 10px; -webkit-app-region: no-drag; min-width: 0; }
+.account .spinner { color: var(--accent); flex: none; }
+.account-wait { color: var(--muted); font-size: 13px; }
+.account-who { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.account-who b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.account-who small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.avatar {
+  width: 28px; height: 28px; border-radius: 50%; flex: none; display: inline-grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--accent); font-weight: 700; font-size: 13px;
+}
+.google-btn { gap: 8px; }
+.google-g {
+  width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+  border: 1px solid var(--border); font-weight: 700; font-size: 11px; color: var(--text);
+}
+.profile-note { margin: -4px 0 14px; }
+.sync-note { color: var(--muted); }
+.sync-note.warn { color: #b26a00; }
+.guest-row { margin-top: 36px; }
+.designs.guest .design { cursor: default; }
+.designs.guest .copy-btn { margin-top: 8px; align-self: flex-start; }

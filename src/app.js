@@ -13,6 +13,8 @@ window.FP = window.FP || {};
   const state = {
     project: M.newProject('My house'),
     designId: null, placeholder: true, filePath: null, dirty: false,
+    // whose designs these are: 'guest' (this computer) or the signed-in Google account's id; account is its { uid, email, name }
+    profile: 'guest', account: null, profiles: { configured: false, sync: { pending: 0, error: null } },
     sel: null, multi: [], tool: 'select', mode: 'plan', dims: true,
     theme: store.get('fp.theme') || 'system', resolvedTheme: 'light',
     wheel: store.get('fp.wheel') || 'zoom',
@@ -54,7 +56,10 @@ window.FP = window.FP || {};
     const nameEl = $('projectName');
     if (document.activeElement !== nameEl) nameEl.value = p.name;
     const file = state.filePath ? state.filePath.split(/[\\/]/).pop() : null;
-    $('saveState').textContent = state.preview ? 'Previewing a suggestion' : state.placeholder ? '' : state.dirty ? 'Saving…' : 'Saved' + (file ? ' · ' + file : '');
+    // signed in: saved on this computer at once, then uploaded to the account
+    const cloud = state.profile === 'guest' ? '' : state.profiles.sync.error ? ' on this computer' : state.profiles.sync.pending ? ' · uploading' : '';
+    $('saveState').textContent = state.preview ? 'Previewing a suggestion' : state.placeholder ? '' : state.dirty ? 'Saving…' : 'Saved' + cloud + (file ? ' · ' + file : '');
+    $('saveState').title = state.profile !== 'guest' && state.profiles.sync.error ? state.profiles.sync.error : '';
     $('btnUndo').disabled = !undo.length || !!state.preview;
     $('btnRedo').disabled = !redo.length || !!state.preview;
     $('viewPlan').classList.toggle('active', state.mode === 'plan');
@@ -89,7 +94,7 @@ window.FP = window.FP || {};
   const lib = {
     list: () => (api ? api.designsList() : Promise.resolve(Object.values(readLocalLib()).map((d) => d.meta).sort((a, b) => b.updatedAt - a.updatedAt))),
     load: (id) => (api ? api.designsLoad(id) : Promise.resolve(readLocalLib()[id] || null)),
-    save: (id, payload) => { if (api) return api.designsSave(id, payload); const all = readLocalLib(); all[id] = payload; writeLocalLib(all); return Promise.resolve(true); },
+    save: (id, payload, profile) => { if (api) return api.designsSave(id, payload, profile); const all = readLocalLib(); all[id] = payload; writeLocalLib(all); return Promise.resolve(true); },
     remove: (id) => { if (api) return api.designsDelete(id); const all = readLocalLib(); delete all[id]; writeLocalLib(all); return Promise.resolve(true); }
   };
 
@@ -114,11 +119,11 @@ window.FP = window.FP || {};
   async function saveToLibrary() {
     clearTimeout(saveTimer);
     if (!state.designId || state.placeholder) return;
-    const id = state.designId;
+    const id = state.designId, profile = state.profile; // taken now: the profile may change while the thumbnail draws
     const snap = JSON.stringify(state.project), p = JSON.parse(snap);
     const s = M.stats(p);
     const meta = { id, name: p.name, updatedAt: Date.now(), indoor: s.indoor, covered: s.covered, rooms: p.rooms.length, thumb: await thumbnail(p) };
-    saving = lib.save(id, { kind: 'floorplan-design', version: 1, meta, project: p });
+    saving = lib.save(id, { kind: 'floorplan-design', version: 1, meta, project: p }, profile);
     try { await saving; } finally { saving = null; }
     if (id === state.designId && JSON.stringify(state.project) === snap) { state.dirty = false; if (api) api.setDirty(false); }
     updateChrome();
@@ -146,6 +151,49 @@ window.FP = window.FP || {};
     if (state.mode === '3d' && FP.view3d.isWalking()) FP.view3d.exitWalk();
     FP.home.show();
   }
+
+  /* ---------- profiles: Guest on this computer, or a Google account (see cloud.js) ---------- */
+  // The open design belongs to the profile it was opened in: switching saves it there, closes it and shows the
+  // new profile's designs.
+  async function setAccount(user, why) {
+    const key = user ? user.uid : 'guest';
+    state.account = user || null;
+    if (key !== state.profile) {
+      await flushSave();
+      if (state.mode === '3d' && FP.view3d.isWalking()) FP.view3d.exitWalk();
+      state.profile = key;
+      state.project = M.newProject('My house');
+      state.designId = null; state.placeholder = true; state.filePath = null; state.dirty = false;
+      state.sel = null; state.multi = []; state.preview = null;
+      undo.length = 0; redo.length = 0;
+      if (api) api.setDirty(false);
+      if (FP.chat) FP.chat.onDesignChange();
+      refresh();
+      FP.home.show();
+    } else if (FP.home.isOpen()) FP.home.show();
+    if (why) toast(why, 7000);
+  }
+  async function loadProfile() {
+    if (!api || !api.profileStatus) return;
+    try {
+      const st = await api.profileStatus();
+      state.profiles = { configured: !!st.configured, sync: st.sync || { pending: 0, error: null } };
+      await setAccount(st.user, null);
+    } catch (e) { /* stays Guest */ }
+  }
+  const profiles = {
+    available: () => !!(api && state.profiles.configured),
+    async signIn() {
+      await flushSave();
+      const r = await api.profileSignIn();
+      if (!r.ok && !/cancelled/i.test(r.error || '')) toast(r.error, 7000);
+      return r.ok;
+    },
+    cancel: () => api.profileCancel(),
+    async signOut() { await flushSave(); await api.profileSignOut(); },
+    guestDesigns: () => api.guestDesigns(),
+    copyFromGuest: (ids) => api.copyFromGuest(ids)
+  };
 
   function mutate(fn) {
     if (state.preview) { toast('Apply or discard the suggestion first.'); return; }
@@ -699,6 +747,10 @@ window.FP = window.FP || {};
     window.addEventListener('blur', () => { for (const m of ['shift', 'alt', 'space']) FP.editor.setModifier(m, false); });
     mq.addEventListener('change', () => { if (state.theme === 'system') applyTheme(); });
     if (api) api.onMenu(command);
+    if (api && api.onProfile) {
+      api.onProfile((d) => setAccount(d && d.user, d && d.why));
+      api.onSync((st) => { state.profiles.sync = st || { pending: 0, error: null }; updateChrome(); if (FP.home.isOpen()) FP.home.syncChanged(); });
+    }
 
     FP.editor.init();
     FP.panels.buildRail();
@@ -710,7 +762,8 @@ window.FP = window.FP || {};
     document.addEventListener('drop', (e) => e.preventDefault());
 
     refresh();
-    migrateOldAutosave().then(() => FP.home.show());
+    // an old autosave belongs to this computer, so it is moved in as Guest before a signed-in account takes over
+    migrateOldAutosave().then(loadProfile).then(() => { if (!FP.home.isOpen()) FP.home.show(); });
   }
 
   // Earlier builds kept one autosaved project in localStorage; move it into the library once.
@@ -728,7 +781,7 @@ window.FP = window.FP || {};
     selectMany, curRefs, isGroupSel, groupSelection, ungroupSelection,
     duplicate, rotateSelection, deleteSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
     listDesigns: () => lib.list(), loadDesignProject: async (id) => { const d = await lib.load(id); return d && d.project ? M.normalize(JSON.parse(JSON.stringify(d.project))) : null; }, openDesign, deleteDesign, goHome, walkThrough, flushSave,
-    hasOpenDesign: () => !state.placeholder
+    hasOpenDesign: () => !state.placeholder, profiles
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

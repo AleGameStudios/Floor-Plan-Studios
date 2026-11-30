@@ -22,6 +22,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "cloud.js",
+      "firebase.config.json",
       "package.json",
       "src/**/*",
       "!src/_*"
