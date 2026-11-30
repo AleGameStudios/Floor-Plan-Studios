@@ -273,6 +273,19 @@ window.FP = window.FP || {};
     'vanity-double': (w, h) => R(-w / 2, -h / 2, w, h, '#f4f2ee', '#9aa3a9', 0.012, 0.03) + El(-w / 4, 0.03, w * 0.15, h * 0.3, '#e1ecf1', '#9aa3a9', 0.01) + El(w / 4, 0.03, w * 0.15, h * 0.3, '#e1ecf1', '#9aa3a9', 0.01),
     'shower': (w, h) => R(-w / 2, -h / 2, w, h, '#dcebf2', '#7ea4b6', 0.015) + Ln(-w / 2, -h / 2, w / 2, h / 2, '#a9c6d3', 0.01) + Ln(w / 2, -h / 2, -w / 2, h / 2, '#a9c6d3', 0.01) + Ci(0, 0, 0.04, '#7ea4b6'),
     'bathtub': (w, h) => R(-w / 2, -h / 2, w, h, '#fbfbfb', '#9aa3a9', 0.014, 0.12) + R(-w / 2 + 0.08, -h / 2 + 0.08, w - 0.16, h - 0.16, '#dcecf3', '#a9c6d3', 0.01, 0.18),
+    // split air conditioner. Indoor unit: dashed outline (it hangs above the plan), louvres along the front edge,
+    // an indicator light. Outdoor unit: the fan circle with its grille and an arrow for the air it blows out the front.
+    'ac-indoor': (w, h) => '<rect x="' + f(-w / 2 - 0.03) + '" y="' + f(-h / 2 - 0.03) + '" width="' + f(w + 0.06) + '" height="' + f(h + 0.06) + '" rx="0.05" fill="none" stroke="#8a9097" stroke-width="0.012" stroke-dasharray="0.06 0.04"/>' +
+      R(-w / 2, -h / 2, w, h, '#f6f7f8', '#8a9097', 0.014, 0.04) + R(-w / 2 + 0.05, h / 2 - 0.075, w - 0.1, 0.045, '#cdd3d8', '#9aa3a9', 0.008, 0.012) +
+      Ln(-w / 2 + 0.08, h / 2 - 0.052, w / 2 - 0.08, h / 2 - 0.052, '#9aa3a9', 0.008) + Ci(w / 2 - 0.1, -h / 2 + 0.06, 0.014, '#5ad0b0', '#3f9c82', 0.006),
+    'ac-outdoor': (w, h, it) => { const r = Math.min(h * 0.42, w * 0.28), cx = -w / 2 + w * 0.36;
+      // hung on a wall bracket: dashed outline, like the indoor unit
+      let s = it && FP.model.itemElev(it) > 0.05 ? '<rect x="' + f(-w / 2 - 0.03) + '" y="' + f(-h / 2 - 0.03) + '" width="' + f(w + 0.06) + '" height="' + f(h + 0.06) + '" rx="0.04" fill="none" stroke="#8a9097" stroke-width="0.012" stroke-dasharray="0.06 0.04"/>' : '';
+      s += R(-w / 2, -h / 2, w, h, '#e6e9ec', '#7d858c', 0.015, 0.025) + R(-w / 2 + 0.03, h / 2 - 0.05, w - 0.06, 0.03, '#cfd5da', null, 0, 0.01);
+      s += Ci(cx, -0.01, r, '#cfd6db', '#7d858c', 0.012) + Ci(cx, -0.01, r * 0.62, 'none', '#8a9299', 0.008) + Ci(cx, -0.01, r * 0.14, '#7d858c');
+      for (let a = 0; a < 4; a++) { const t = (a * Math.PI) / 4; s += Ln(cx - Math.cos(t) * r, -0.01 - Math.sin(t) * r, cx + Math.cos(t) * r, -0.01 + Math.sin(t) * r, '#9aa3a9', 0.006); }
+      for (let i = 0; i < 5; i++) s += Ln(w / 2 - 0.2 + i * 0.035, -h / 2 + 0.06, w / 2 - 0.2 + i * 0.035, h / 2 - 0.1, '#aab2b8', 0.008);
+      return s + '<path d="M' + f(cx - 0.05) + ' ' + f(h / 2 + 0.07) + ' L' + f(cx) + ' ' + f(h / 2 + 0.13) + ' L' + f(cx + 0.05) + ' ' + f(h / 2 + 0.07) + '" fill="none" stroke="#7d858c" stroke-width="0.012" stroke-linecap="round" stroke-linejoin="round"/>'; },
     'washer': (w, h) => R(-w / 2, -h / 2, w, h, '#f1f2f4', '#8a9097', 0.014, 0.03) + Ci(0, 0.03, Math.min(w, h) * 0.3, '#cfd8de', '#8a9097', 0.012),
     'desk': (w, h) => R(-w / 2, -h / 2, w, h, '#c6a47c', '#80603f', 0.014, 0.02) + R(-0.25, -h / 2 + 0.06, 0.5, 0.05, '#2b2b2e', null, 0, 0.01),
     'chair': (w, h) => R(-w / 2, -h / 2, w, h, '#4a4f57', '#2f3237', 0.012, 0.08) + R(-w / 2, -h / 2, w, h * 0.22, '#363a40', null, 0, 0.05),
@@ -412,7 +425,7 @@ window.FP = window.FP || {};
 
   function itemSvg(it) {
     const fn = ITEM[it.kind];
-    const body = fn ? fn(it.w, it.h) : R(-it.w / 2, -it.h / 2, it.w, it.h, '#e6e1d8', '#8f877b', 0.015);
+    const body = fn ? fn(it.w, it.h, it) : R(-it.w / 2, -it.h / 2, it.w, it.h, '#e6e1d8', '#8f877b', 0.015);
     return '<g data-k="item" data-id="' + it.id + '" transform="translate(' + f(it.x) + ' ' + f(it.y) + ') rotate(' + f(it.rot || 0) + ')">' +
       R(-it.w / 2, -it.h / 2, it.w, it.h, 'transparent') + body + '</g>';
   }

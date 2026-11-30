@@ -175,7 +175,7 @@ window.FP = window.FP || {};
   }
 
   /* ---------- whole-design requests: "Describe it" and "Ask Claude to change…" ---------- */
-  const LISTS = ['lot', 'walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items'];
+  const LISTS = ['lot', 'walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items', 'circuits', 'elec', 'plumb', 'members'];
   const HEX = /^#[0-9a-f]{6}$/i;
 
   const DESIGN_SYSTEM = 'You are an experienced residential architect, interior designer and landscape architect. ' +
@@ -206,7 +206,16 @@ window.FP = window.FP || {};
     '- gates: sit on a fence run and cut it open. fence is the id of that run, pos the metres from the run start (x1, y1) to the centre of the gate, w its width, h its height, kind ' + Object.entries(C.gates).map(([k, d]) => k + ' (' + d.label + ', ' + d.w + ' m wide)').join(', ') + '; swing 1 or -1 is the side it opens to, hinge start or end, color "#rrggbb" or "" for the default. Use a driveway or double gate where a car enters.',
     '- items: furniture centre x, y; w along x and h along y before rotation; rot 0, 90, 180 or 270 clockwise. At rot 0 the back (headboard, sofa back, counter back) is on the north edge.',
     '  kinds and typical sizes: ' + Object.entries(C.items).map(([k, d]) => k + ' ' + d.w + '×' + d.h).join(', ') + '.',
+    '  Air conditioning: ac-indoor is a split unit hung high on a wall of the room it cools, its back (the north edge at rot 0) against that wall, never above a door or window; ac-outdoor is its condenser outside, ideally against the other face of the same wall and within a few metres of the indoor unit, its fan facing away from the wall, never inside a room. elev is the height of the bottom of an air conditioner above the ground in metres (only these use it, others 0): the indoor unit about 1.75, the outdoor unit 0 on the ground or about 1.2 to 2.5 when hung on a wall bracket.',
     '  Outdoor site items (x, y is the centre, w and h are free, rot in degrees): ' + Object.entries(C.items).filter(([, d]) => d.layer === 'landscape').map(([k, d]) => k + ' (' + d.label + ', typically ' + d.w + '×' + d.h + ')').join(', ') + '. Put them on open ground outside the house, clear of walls, fences and each other; never inside a room. Size a soccer field or court to the space left on the plot.',
+    '- circuits: the electrical circuits, { id, name, use, amps, color }. use is lights, outlets or appliance. amps is the breaker (6, 10, 16, 20, 25, 32 or 40). Every device except the panel belongs to one circuit of its own use: lights, switches and wall lights on a lights circuit, outlets on an outlets circuit, appliance outlets on an appliance circuit of their own (one per appliance).',
+    '- elec: electrical devices, { id, kind, circuit, wall, pos, side, h, x, y }. kind: ' + Object.entries(((FP.electrical || {}).DEVICES) || {}).map(([k, d]) => k + ' (' + d.label + (d.on === 'ceiling' ? ', on a ceiling: give x, y, and wall "" with pos 0, side 1, h 0' : ', on a wall: give wall, pos, side, h, and x 0, y 0') + ')').join(', ') + '.',
+    '  On a wall, wall is the id of the wall, pos the metres from that wall\'s (x1, y1) end to the device, h its height above the floor in metres (outlet 0.3, switch 1.1, appliance outlet 1.1, wall light 1.9, panel 1.5), and side 1 or -1 the face of the wall it is on: side 1 is the left normal (for a wall drawn toward +x that is the south face, for a wall drawn toward +y the west face), side -1 the other. Put a device on the face that looks into the room it serves, and never where a door or window already is. Devices on a wall are screwed to the frame, so the app moves each to the nearest stud: a pos within 0.2 m of where you mean is enough.',
+    '  Switches go on the inside face beside the door of the room they control, about 0.15 to 0.25 m from the opening\'s edge on the latch side (the side away from the hinge), at 1.1 m. A switch controls the nearest light of the room it faces, so a room with a switch needs at least one light. Ceiling lights go inside their room, spread evenly (one per 6 to 9 m²). Outlets: along the walls of living rooms, bedrooms and offices about every 3 m and at least 2 per room, 4 above the kitchen counters, 1 in each bathroom beside the basin.',
+    '  One breaker panel for the house, on an interior wall near the entrance or the laundry. Keep each circuit within 80% of its breaker at lot.volts: lights 15 W, wall lights 10 W, outlets 200 W, appliance outlets 2500 W, so a 16 A outlets circuit at 220 V holds about 14 outlets: start another circuit before that.',
+    '- plumb: water parts, { id, kind, x, y }: ' + Object.entries(((FP.plumbing || {}).PARTS) || {}).map(([k, d]) => k + ' (' + d.label + ')').join(', ') + '. One main, one heater and one sewer at most, any number of taps. The pipes are routed by the app to the fixtures already in items (toilet, basin, vanity-double, shower, bathtub, sink-kitchen, washer), so only place these parts: the heater inside the house beside the wet rooms, the main and the sewer outside it.',
+    '- members: pieces of framing added by hand, { id, wall, kind, pos, y0, y1, y, from, to }. kind v is an upright at pos metres along the wall from y0 to y1 metres above the floor (set y, from, to to 0); kind h is a level piece at height y from from to to metres along the wall (set pos, y0, y1 to 0). The wall frame itself (studs, plates, headers, rafters) is generated, never listed.',
+    '- circuits, elec, plumb and members: an empty list leaves that list as it is, so to change one, return it in full. Leave them out of every other change.',
     '',
     'QUALITY',
     '- Exterior walls form a closed outline around all indoor rooms. Walls run along every room outline, except open-plan joins, which get no wall or an "opening".',
@@ -219,7 +228,7 @@ window.FP = window.FP || {};
 
   function compact(p) {
     return {
-      lot: { w: p.lot.w, h: p.lot.h, wall_height: p.settings.wallH },
+      lot: { w: p.lot.w, h: p.lot.h, wall_height: p.settings.wallH, volts: p.settings.volts || 220 },
       walls: p.walls.map((w) => ({ id: w.id, x1: r2(w.x1), y1: r2(w.y1), x2: r2(w.x2), y2: r2(w.y2), t: w.t, kind: w.kind })),
       openings: p.openings.map((o) => ({ id: o.id, wall: o.wall, pos: r2(o.pos), w: o.w, h: o.h, sill: o.sill, type: o.type, hinge: o.hinge || 'start', side: o.side || 1 })),
       rooms: p.rooms.map((r) => {
@@ -231,7 +240,15 @@ window.FP = window.FP || {};
       plants: p.plants.map((pl) => ({ id: pl.id, kind: pl.kind, x: r2(pl.x), y: r2(pl.y), r: pl.r })),
       fences: p.fences.map((fe) => ({ id: fe.id, kind: fe.kind, x1: r2(fe.x1), y1: r2(fe.y1), x2: r2(fe.x2), y2: r2(fe.y2), h: fe.h, color: fe.color || '' })),
       gates: p.gates.map((g) => ({ id: g.id, fence: g.fence, pos: r2(g.pos), w: g.w, h: g.h, kind: g.kind, swing: g.swing || 1, hinge: g.hinge || 'start', color: g.color || '' })),
-      items: p.items.map((it) => ({ id: it.id, kind: it.kind, x: r2(it.x), y: r2(it.y), w: it.w, h: it.h, rot: it.rot || 0 }))
+      items: p.items.map((it) => Object.assign({ id: it.id, kind: it.kind, x: r2(it.x), y: r2(it.y), w: it.w, h: it.h, rot: it.rot || 0 }, (C.items[it.kind] || {}).lift ? { elev: r2(M.itemElev(it)) } : {})),
+      circuits: (p.circuits || []).map((c) => ({ id: c.id, name: c.name, use: c.use, amps: c.amps, color: c.color })),
+      elec: (p.elec || []).map((d) => (d.wall
+        ? { id: d.id, kind: d.kind, circuit: d.circuit || '', wall: d.wall, pos: r2(d.pos), side: d.side || 1, h: r2(d.h), x: 0, y: 0 }
+        : { id: d.id, kind: d.kind, circuit: d.circuit || '', wall: '', pos: 0, side: 1, h: 0, x: r2(d.x), y: r2(d.y) })),
+      plumb: (p.plumb || []).map((q) => ({ id: q.id, kind: q.kind, x: r2(q.x), y: r2(q.y) })),
+      members: (p.members || []).map((m) => (m.kind === 'v'
+        ? { id: m.id, wall: m.wall, kind: 'v', pos: r2(m.pos), y0: r2(m.y0), y1: r2(m.y1), y: 0, from: 0, to: 0 }
+        : { id: m.id, wall: m.wall, kind: 'h', pos: 0, y0: 0, y1: 0, y: r2(m.y), from: r2(m.from), to: r2(m.to) }))
     };
   }
 
@@ -252,7 +269,11 @@ window.FP = window.FP || {};
       plants: { type: 'array', items: obj({ id: s, kind: en(Object.keys(C.plants)), x: n, y: n, r: n }) },
       fences: { type: 'array', items: obj({ id: s, kind: en(Object.keys(C.fences)), x1: n, y1: n, x2: n, y2: n, h: n, color: s }) },
       gates: { type: 'array', items: obj({ id: s, fence: s, pos: n, w: n, h: n, kind: en(Object.keys(C.gates)), swing: n, hinge: en(['start', 'end']), color: s }) },
-      items: { type: 'array', items: obj({ id: s, kind: en(Object.keys(C.items)), x: n, y: n, w: n, h: n, rot: n }) }
+      items: { type: 'array', items: obj({ id: s, kind: en(Object.keys(C.items)), x: n, y: n, w: n, h: n, rot: n, elev: n }) },
+      circuits: { type: 'array', items: obj({ id: s, name: s, use: en(Object.keys((FP.electrical || { USES: {} }).USES)), amps: n, color: s }) },
+      elec: { type: 'array', items: obj({ id: s, kind: en(Object.keys((FP.electrical || { DEVICES: {} }).DEVICES)), circuit: s, wall: s, pos: n, side: n, h: n, x: n, y: n }) },
+      plumb: { type: 'array', items: obj({ id: s, kind: en(Object.keys((FP.plumbing || { PARTS: {} }).PARTS)), x: n, y: n }) },
+      members: { type: 'array', items: obj({ id: s, wall: s, kind: en(['v', 'h']), pos: n, y0: n, y1: n, y: n, from: n, to: n }) }
     });
   }
 
@@ -263,7 +284,8 @@ window.FP = window.FP || {};
         'TASK: design a new project from the owner\'s description below, on a lot of ' + p.lot.w + ' × ' + p.lot.h + ' m (change the lot only if the description gives other dimensions).',
         '- Return every list in full and leave "unchanged" empty.',
         o.furnish ? '- Furnish every room.' : '- Do not add furniture: items is an empty list.',
-        o.landscape ? '- Landscape the plot: paths to the front door and any carport, garden beds, trees and plants.' : '- Do not landscape: areas and plants are empty lists.'
+        o.landscape ? '- Landscape the plot: paths to the front door and any carport, garden beds, trees and plants.' : '- Do not landscape: areas and plants are empty lists.',
+        '- circuits, elec, plumb and members are empty lists unless the description asks for electrical, water or framing.'
       ]
       : [
         'TASK: change the current project as the owner asks below. Change only what the request needs; keep everything else exactly as it is, with the same ids and numbers.',
@@ -403,11 +425,67 @@ window.FP = window.FP || {};
       next.items = data.items.filter((it) => C.items[it.kind] && [it.x, it.y, it.w, it.h].every(fin))
         .map((it) => {
           const o = { id: idOf(it.id, 'i'), kind: it.kind, x: G.round(it.x), y: G.round(it.y), w: G.round(Math.max(0.15, Math.min(8, it.w))), h: G.round(Math.max(0.15, Math.min(8, it.h))), rot: (((Math.round((fin(it.rot) ? it.rot : 0) / 90) * 90) % 360) + 360) % 360 };
+          // air conditioners: how high the bottom of the unit is above the ground
+          const lift = C.items[it.kind].lift;
+          if (lift) o.elev = fin(it.elev) ? G.round(Math.max(0, Math.min(lift.max, it.elev)), 2) : lift.def;
           // a well keeps the pump's flow and pressure
           const old = it.kind === 'well' && cur.items.find((q) => q.id === o.id && q.kind === 'well');
           if (old) { o.flow = old.flow; o.pressure = old.pressure; }
           return o;
         });
+    }
+    // Electrical devices, circuits, water parts and hand-added framing. An empty list leaves the design's own as it
+    // is, so a request about something else can never wipe them.
+    const takeSys = (name) => !keep.has(name) && Array.isArray(data[name]) && data[name].length > 0;
+    const E = FP.electrical, W = FP.plumbing, FR = FP.framing, num = (v, lo, hi, d) => (fin(v) ? Math.max(lo, Math.min(hi, v)) : d);
+    if (E && takeSys('circuits')) {
+      next.circuits = data.circuits.filter((c) => c && E.USES[c.use]).map((c, i) => ({
+        id: idOf(c.id, 'c'), name: String(c.name || 'Circuit').slice(0, 40), use: c.use, amps: Math.round(num(c.amps, 2, 125, E.USES[c.use].amps)),
+        color: HEX.test(c.color) ? c.color.toLowerCase() : E.COLORS[i % E.COLORS.length]
+      }));
+    }
+    if (E && takeSys('elec')) {
+      const wall = (id) => next.walls.find((w) => w.id === id);
+      const circuitIds = new Set((next.circuits || []).map((c) => c.id));
+      const out = [];
+      let panel = false;
+      for (const d of data.elec) {
+        const def = d && E.DEVICES[d.kind];
+        if (!def || (d.kind === 'panel' && panel)) continue;
+        const o = { id: idOf(d.id, 'e'), kind: d.kind };
+        if (def.on === 'wall') {
+          const w = wall(d.wall);
+          if (!w || !fin(d.pos)) continue;
+          const L = M.wallVec(w).L;
+          o.wall = w.id; o.pos = G.round(num(d.pos, 0.08, Math.max(0.08, L - 0.08), L / 2), 2); o.side = d.side < 0 ? -1 : 1;
+          o.h = G.round(num(d.h, 0.05, Math.max(0.1, next.settings.wallH - 0.05), def.h), 2);
+        } else {
+          if (!fin(d.x) || !fin(d.y) || !E.roomAt(next, d.x, d.y)) continue;
+          o.x = G.round(d.x, 2); o.y = G.round(d.y, 2);
+        }
+        if (d.kind === 'panel') panel = true;
+        else if (circuitIds.has(d.circuit) && next.circuits.find((c) => c.id === d.circuit).use === def.use) o.circuit = d.circuit;
+        // what the owner set on a device (its load) survives Claude re-listing it
+        const old = (cur.elec || []).find((q) => q.id === o.id && q.kind === o.kind);
+        if (old && old.watts != null) o.watts = old.watts;
+        out.push(o);
+      }
+      next.elec = out;
+    }
+    if (W && takeSys('plumb')) {
+      next.plumb = data.plumb.filter((q) => q && W.PARTS[q.kind] && fin(q.x) && fin(q.y) && q.x >= 0 && q.y >= 0 && q.x <= next.lot.w && q.y <= next.lot.h)
+        .map((q) => ({ id: idOf(q.id, 'u'), kind: q.kind, x: G.round(q.x, 2), y: G.round(q.y, 2) }));
+    }
+    if (FR && takeSys('members')) {
+      next.members = data.members.filter((m) => m && (m.kind === 'v' || m.kind === 'h') && next.walls.some((w) => w.id === m.wall)).map((m) => {
+        const L = M.wallVec(next.walls.find((w) => w.id === m.wall)).L, H = next.settings.wallH;
+        if (m.kind === 'v') {
+          const y0 = num(m.y0, 0, H - 0.05, 0), y1 = num(m.y1, y0 + 0.05, H, H);
+          return { id: idOf(m.id, 'm'), wall: m.wall, kind: 'v', pos: G.round(num(m.pos, 0, L, L / 2), 2), y0: G.round(y0, 2), y1: G.round(y1, 2) };
+        }
+        const from = num(m.from, 0, L - 0.05, 0), to = num(m.to, from + 0.05, L, L);
+        return { id: idOf(m.id, 'm'), wall: m.wall, kind: 'h', y: G.round(num(m.y, 0.05, H - 0.05, H / 2), 2), from: G.round(from, 2), to: G.round(to, 2) };
+      });
     }
     return M.normalize(next);
   }
@@ -424,7 +502,7 @@ window.FP = window.FP || {};
   // What changed between two projects, by id.
   function diff(a, b) {
     const out = { lists: {}, changedIds: new Set(), total: 0 };
-    for (const key of ['walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items', 'zones', 'sprinklers', 'drips']) {
+    for (const key of ['walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items', 'zones', 'sprinklers', 'drips', 'circuits', 'elec', 'plumb', 'members']) {
       const before = new Map((a[key] || []).map((e) => [e.id, canon(e)]));
       const after = new Map((b[key] || []).map((e) => [e.id, canon(e)]));
       const d = { added: 0, removed: 0, changed: 0 };

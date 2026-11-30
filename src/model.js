@@ -7,6 +7,9 @@
 //   gates:    { id, fence, pos, w, h, kind, swing: 1|-1, hinge: 'start'|'end', color? }   sit on a fence run, pos = metres from its start to the centre
 //   fences:   { id, kind: 'large'|'picket', x1, y1, x2, y2, h, color? }   straight runs, h = height in metres
 //   items:    { id, kind, x, y, w, h, rot }                               x, y = centre; rot in degrees ('well' items add flow L/min and pressure bar)
+//   members:    { id, wall, kind: 'v'|'h', pos | from,to, y0,y1 | y }   framing pieces added by hand (framing.js)
+//   elec:       { id, kind, circuit, wall, pos, side, h } on a wall, or { id, kind, circuit, x, y } on a ceiling (electrical.js)
+//   plumb:      { id, kind: 'main'|'heater'|'sewer'|'tap', x, y }           water inlet, heater, sewer connection (plumbing.js)
 //   zones:      { id, name, kind: 'spray'|'rotor'|'drip', color, valve: {x,y}, minutes }   irrigation zones, one valve each
 //   sprinklers: { id, zone, kind: 'spray'|'rotor', x, y, r, arc, dir, fit }   spray covers dir..dir+arc degrees clockwise from east
 //   drips:      { id, zone, pts, closed }                                   drip lines (polylines)
@@ -14,7 +17,7 @@ window.FP = window.FP || {};
 
 (function () {
   const G = FP.geom;
-  const LISTS = { wall: 'walls', opening: 'openings', room: 'rooms', area: 'areas', plant: 'plants', fence: 'fences', gate: 'gates', item: 'items', zone: 'zones', sprinkler: 'sprinklers', drip: 'drips' };
+  const LISTS = { wall: 'walls', opening: 'openings', room: 'rooms', area: 'areas', plant: 'plants', fence: 'fences', gate: 'gates', item: 'items', zone: 'zones', sprinkler: 'sprinklers', drip: 'drips', member: 'members', elec: 'elec', plumb: 'plumb' };
 
   const M = FP.model = {
     LISTS,
@@ -43,6 +46,12 @@ window.FP = window.FP || {};
         if (!(o.h > 0)) o.h = d.h;
         if (!(o.sill >= 0)) o.sill = d.sill;
       }
+      // items that can be lifted off the ground (air conditioners) keep a height; everything else has none
+      for (const it of p.items) {
+        const lf = (FP.catalog.items[it.kind] || {}).lift;
+        if (lf) it.elev = G.round(Math.max(0, Math.min(lf.max, it.elev == null || !isFinite(+it.elev) ? lf.def : +it.elev)), 2);
+        else delete it.elev;
+      }
       for (const fe of p.fences) {
         const d = FP.catalog.fences[fe.kind] || FP.catalog.fences.large;
         if (!FP.catalog.fences[fe.kind]) fe.kind = 'large';
@@ -61,6 +70,8 @@ window.FP = window.FP || {};
       }
       p.gates = p.gates.filter((g) => p.fences.some((fe) => fe.id === g.fence));
       M.normalizeIrrigation(p);
+      // structure, electrical and water: each keeps its own data in shape (framing.js, electrical.js, plumbing.js)
+      for (const sys of [FP.framing, FP.electrical, FP.plumbing]) if (sys) sys.normalize(p);
       p.groups = (Array.isArray(p.groups) ? p.groups : []).filter((g) => g && Array.isArray(g.members)).map((g) => ({ id: g.id || M.uid('grp'), name: String(g.name || 'Group'), members: g.members.filter((m) => m && LISTS[m.k] && typeof m.id === 'string').map((m) => ({ k: m.k, id: m.id })) }));
       for (const r of p.rooms) {
         r.use = r.use || 'indoor';
@@ -119,7 +130,7 @@ window.FP = window.FP || {};
 
     /* ---------- selections & groups ----------
        A "ref" is { k, id }. A group is { id, name, members: [ref] }; an entity is in at most one group. */
-    MOVABLE: ['wall', 'fence', 'room', 'area', 'item', 'plant', 'sprinkler', 'drip', 'zone'],
+    MOVABLE: ['wall', 'fence', 'room', 'area', 'item', 'plant', 'sprinkler', 'drip', 'zone', 'elec', 'plumb'],
     keyOf(r) { return r.k + ':' + r.id; },
     liveRefs(p, refs) {
       const seen = new Set();
@@ -156,6 +167,7 @@ window.FP = window.FP || {};
       else if (r.k === 'fence') { const h = thin ? 0 : 0.1; xs = [e.x1 - h, e.x1 + h, e.x2 - h, e.x2 + h]; ys = [e.y1 - h, e.y1 + h, e.y2 - h, e.y2 + h]; }
       else if (r.k === 'plant') { xs = [e.x - e.r, e.x + e.r]; ys = [e.y - e.r, e.y + e.r]; }
       else if (r.k === 'sprinkler') { xs = [e.x - 0.15, e.x + 0.15]; ys = [e.y - 0.15, e.y + 0.15]; }
+      else if (r.k === 'plumb' || (r.k === 'elec' && !e.wall)) { xs = [e.x - 0.2, e.x + 0.2]; ys = [e.y - 0.2, e.y + 0.2]; }
       else if (r.k === 'zone') { if (!e.valve) return null; xs = [e.valve.x - 0.2, e.valve.x + 0.2]; ys = [e.valve.y - 0.2, e.valve.y + 0.2]; }
       else if (r.k === 'item') {
         const a = ((e.rot || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), hw = e.w / 2, hh = e.h / 2;
@@ -183,7 +195,7 @@ window.FP = window.FP || {};
       const r = G.round;
       if (e.pts) e.pts = e.pts.map((q) => ({ x: r(q.x + dx), y: r(q.y + dy) }));
       else if (k === 'wall' || k === 'fence') { e.x1 = r(e.x1 + dx); e.y1 = r(e.y1 + dy); e.x2 = r(e.x2 + dx); e.y2 = r(e.y2 + dy); }
-      else if (k === 'item' || k === 'plant' || k === 'sprinkler') { e.x = r(e.x + dx); e.y = r(e.y + dy); }
+      else if (k === 'item' || k === 'plant' || k === 'sprinkler' || k === 'plumb' || (k === 'elec' && !e.wall)) { e.x = r(e.x + dx); e.y = r(e.y + dy); }
       else if (k === 'zone' && e.valve) e.valve = { x: r(e.valve.x + dx), y: r(e.valve.y + dy) };
     },
     translateRefs(p, refs, dx, dy) {
@@ -211,7 +223,7 @@ window.FP = window.FP || {};
         if (!e) continue;
         if (e.pts) e.pts = e.pts.map((q) => pt(q.x, q.y));
         else if (ref.k === 'wall' || ref.k === 'fence') { const a = pt(e.x1, e.y1), b = pt(e.x2, e.y2); e.x1 = a.x; e.y1 = a.y; e.x2 = b.x; e.y2 = b.y; }
-        else if (ref.k === 'plant') { const a = pt(e.x, e.y); e.x = a.x; e.y = a.y; }
+        else if (ref.k === 'plant' || ref.k === 'plumb' || (ref.k === 'elec' && !e.wall)) { const a = pt(e.x, e.y); e.x = a.x; e.y = a.y; }
         else if (ref.k === 'item') { const a = pt(e.x, e.y); e.x = a.x; e.y = a.y; e.rot = ((((e.rot || 0) + 90 * dir) % 360) + 360) % 360; }
         else if (ref.k === 'sprinkler') { const a = pt(e.x, e.y); e.x = a.x; e.y = a.y; e.dir = ((((e.dir || 0) + 90 * dir) % 360) + 360) % 360; }
         else if (ref.k === 'zone' && e.valve) e.valve = pt(e.valve.x, e.valve.y);
@@ -222,15 +234,16 @@ window.FP = window.FP || {};
     cloneRefs(p, refs, d) {
       const map = new Map(), out = [];
       refs = M.liveRefs(p, refs);
-      for (const k of ['wall', 'fence', 'room', 'area', 'item', 'plant', 'sprinkler', 'drip', 'opening', 'gate']) {
+      for (const k of ['wall', 'fence', 'room', 'area', 'item', 'plant', 'sprinkler', 'drip', 'opening', 'gate', 'member', 'elec', 'plumb']) {
         for (const r of refs) {
           if (r.k !== k) continue;
           const c = JSON.parse(JSON.stringify(M.find(p, k, r.id)));
           c.id = M.uid(k[0]);
-          if (k === 'opening' || k === 'gate') {
-            const host = map.get(k === 'opening' ? c.wall : c.fence);
+          if (k === 'opening' || k === 'gate' || k === 'member' || (k === 'elec' && c.wall)) {
+            // these ride on a wall or fence: they are copied only along with it
+            const host = map.get(k === 'gate' ? c.fence : c.wall);
             if (!host) continue;
-            if (k === 'opening') c.wall = host; else c.fence = host;
+            if (k === 'gate') c.fence = host; else c.wall = host;
           } else M.moveEnt(k, c, d, d);
           if (k === 'room') c.name = c.name + ' copy';
           map.set(r.id, c.id);
@@ -253,20 +266,34 @@ window.FP = window.FP || {};
       for (const o of p.openings) if (ids.has(o.wall)) out.push({ k: 'opening', id: o.id });
       for (const it of p.items) if (inside(it.x, it.y)) out.push({ k: 'item', id: it.id });
       for (const pl of p.plants) if (inside(pl.x, pl.y)) out.push({ k: 'plant', id: pl.id });
+      // its framing pieces, wiring devices and plumbing parts
+      for (const m of p.members || []) if (ids.has(m.wall)) out.push({ k: 'member', id: m.id });
+      for (const d of p.elec || []) if (d.wall ? ids.has(d.wall) : inside(d.x, d.y)) out.push({ k: 'elec', id: d.id });
+      for (const q of p.plumb || []) if (inside(q.x, q.y)) out.push({ k: 'plumb', id: q.id });
       return out;
     },
 
+    // How high the bottom of an item is above the ground (air conditioners can be lifted; the rest stand on it).
+    itemElev(it) {
+      const lf = (FP.catalog.items[it.kind] || {}).lift;
+      return lf ? (it.elev == null || !isFinite(+it.elev) ? lf.def : +it.elev) : 0;
+    },
     list(p, k) { return p[LISTS[k]]; },
     find(p, k, id) { return (p[LISTS[k]] || []).find((e) => e.id === id) || null; },
 
     remove(p, k, id) {
       const key = LISTS[k];
       p[key] = p[key].filter((e) => e.id !== id);
-      if (k === 'wall') p.openings = p.openings.filter((o) => o.wall !== id);
+      if (k === 'wall') {
+        p.openings = p.openings.filter((o) => o.wall !== id);
+        p.members = (p.members || []).filter((m) => m.wall !== id);
+        p.elec = (p.elec || []).filter((d) => d.wall !== id);
+      }
       if (k === 'fence') p.gates = (p.gates || []).filter((g) => g.fence !== id);
       // a zone takes its heads and drip lines with it
       if (k === 'zone') { p.sprinklers = p.sprinklers.filter((h) => h.zone !== id); p.drips = p.drips.filter((d) => d.zone !== id); }
       M.pruneGroups(p);
+      if (k === 'member' && FP.electrical) FP.electrical.pinAll(p); // a device screwed to a piece that is gone moves to the next stud
     },
 
     // Gates ride on a fence run: pos is metres from its start to the gate's centre.
@@ -785,7 +812,7 @@ window.FP = window.FP || {};
       const used = base ? 'walls' : 'box';
       if (!base) base = G.rectUnion([{ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }]);
       const area = G.rectUnion(base.tiles.map((t) => ({ x0: t.x0 - o, y0: t.y0 - o, x1: t.x1 + o, y1: t.y1 + o })));
-      return { fit: used, walls: base.edges, tiles: area.tiles, edges: area.edges };
+      return { fit: used, walls: base.edges, base: base.tiles, tiles: area.tiles, edges: area.edges };
     },
     // Height of the roof surface above the wall top at plan point (x, y).
     roofZ(plan, x, y) {

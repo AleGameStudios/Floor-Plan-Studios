@@ -30,13 +30,17 @@ window.FP = window.FP || {};
     { id: 'fence', icon: 'fence', key: 'G', name: 'Fences', label: 'Fences (large and white picket)' },
     { id: 'gate', icon: 'gate', key: 'J', name: 'Gates', label: 'Gates: click on a fence to place one' },
     { id: 'irrigation', icon: 'drop', key: 'I', name: 'Irrigation', label: 'Irrigation: well, zones, sprinklers and drip lines' },
+    'Build (3D)',
+    { id: 'structure', icon: 'frame', key: 'B', name: 'Structure', label: 'Structure: the wood or steel frame of the walls and roof' },
+    { id: 'electric', icon: 'bolt', key: 'E', name: 'Electrical', label: 'Electrical: panel, outlets, switches, lights and their cables' },
+    { id: 'water', icon: 'pipe', key: 'U', name: 'Water', label: 'Water: inlet, heater, supply pipes and drains' },
     'Measure',
     { id: 'measure', icon: 'measure', key: 'M', name: 'Distance', label: 'Measure the distance between two points' },
     { id: 'laser', icon: 'laser', key: 'L', name: 'Laser gap', label: 'Laser measure: how wide is this space?' },
     { id: 'zone', icon: 'zone', key: 'Z', name: 'Area', label: 'Measure an area (drag a rectangle)' }
   ];
-  const KIND_LABEL = { wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object', sprinkler: 'Sprinkler', drip: 'Drip line', zone: 'Zone' };
-  const KIND_ICON = { wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item', sprinkler: 'sprinkler', drip: 'drip', zone: 'valve', well: 'drop' };
+  const KIND_LABEL = { member: 'Framing piece', elec: 'Electrical device', plumb: 'Plumbing part', wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object', sprinkler: 'Sprinkler', drip: 'Drip line', zone: 'Zone' };
+  const KIND_ICON = { member: 'frame', elec: 'bolt', plumb: 'pipe', wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item', sprinkler: 'sprinkler', drip: 'drip', zone: 'valve', well: 'drop' };
 
   /* ---------- small DOM helpers ---------- */
   function el(tag, attrs, ...kids) {
@@ -193,6 +197,9 @@ window.FP = window.FP || {};
         break;
       case 'irrigation':
         FP.irrigationPanel.bar(bar);
+        break;
+      case 'structure': case 'electric': case 'water':
+        FP.systemsPanel.bar(bar, st.tool);
         break;
       case 'select':
         bar.append(el('span', { class: 'title' }, 'Select'), hint('Click a thing · drag a box to select many (left to right: fully inside, right to left: touching) · Shift-click adds · Ctrl+G groups · Space or H to pan'));
@@ -358,6 +365,8 @@ window.FP = window.FP || {};
     const e = sel && M.find(p, sel.k, sel.id);
     // the Irrigation tool has its own panels: the whole system, a zone, a sprinkler, a drip line, the well
     if (st.tool === 'irrigation' || (sel && FP.irrigation.KINDS.has(sel.k))) { const v = FP.irrigationPanel.inspector(sel, e); if (v) return v; }
+    // so do Structure, Electrical and Water (systems-panel.js)
+    { const v = FP.systemsPanel.inspector(st, sel, e); if (v) return v; }
     if (!e) return projectInspector();
 
     const del = btn('Delete', () => { edit((q) => M.remove(q, sel.k, sel.id)); A().select(null); }, 'danger', 'trash');
@@ -510,6 +519,9 @@ window.FP = window.FP || {};
         field('Rotation', selectInput(e.rot || 0, [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']].concat([0, 90, 180, 270].includes(e.rot || 0) ? [] : [[e.rot, e.rot + '°']]), (v) => edit(() => { e.rot = +v; }))),
         el('div', { class: 'row2' }, field('X', numInput(e.x, (v) => edit(() => { e.x = v; }))), field('Y', numInput(e.y, (v) => edit(() => { e.y = v; }))))
       );
+      if (d.lift) {
+        wrap.append(field(d.lift.label, numInput(M.itemElev(e), (v) => edit(() => { e.elev = Math.max(0, Math.min(d.lift.max, v)); }))), el('p', { class: 'note', style: 'margin:0 0 6px' }, d.lift.note));
+      }
       if (e.kind === 'well') wrap.append(FP.irrigationPanel.wellFields(e));
       wrap.append(el('div', { class: 'actions' }, btn('Rotate', () => A().rotateSelection(90), '', 'rotate'), dup, del));
     }
@@ -519,8 +531,8 @@ window.FP = window.FP || {};
   }
 
   // Several things selected: move, turn, copy, delete or group them as one.
-  const SING = { wall: 'wall', opening: 'door or window', room: 'room', area: 'surface', plant: 'plant', fence: 'fence', gate: 'gate', item: 'furniture piece', sprinkler: 'sprinkler', drip: 'drip line', zone: 'valve' };
-  const PLUR = { wall: 'walls', opening: 'doors and windows', room: 'rooms', area: 'surfaces', plant: 'plants', fence: 'fences', gate: 'gates', item: 'furniture pieces', sprinkler: 'sprinklers', drip: 'drip lines', zone: 'valves' };
+  const SING = { member: 'framing piece', elec: 'electrical device', plumb: 'plumbing part', wall: 'wall', opening: 'door or window', room: 'room', area: 'surface', plant: 'plant', fence: 'fence', gate: 'gate', item: 'furniture piece', sprinkler: 'sprinkler', drip: 'drip line', zone: 'valve' };
+  const PLUR = { member: 'framing pieces', elec: 'electrical devices', plumb: 'plumbing parts', wall: 'walls', opening: 'doors and windows', room: 'rooms', area: 'surfaces', plant: 'plants', fence: 'fences', gate: 'gates', item: 'furniture pieces', sprinkler: 'sprinklers', drip: 'drip lines', zone: 'valves' };
   function multiInspector() {
     const st = S(), p = P(), refs = st.multi, wrap = el('div');
     const g = A().isGroupSel();
@@ -1188,7 +1200,7 @@ window.FP = window.FP || {};
   }
 
   /* ---------- suggestion preview ---------- */
-  const DIFF_LABEL = { gates: 'Gates', rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences', zones: 'Irrigation zones', sprinklers: 'Sprinklers', drips: 'Drip lines' };
+  const DIFF_LABEL = { gates: 'Gates', rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences', zones: 'Irrigation zones', sprinklers: 'Sprinklers', drips: 'Drip lines', circuits: 'Circuits', elec: 'Electrical devices', plumb: 'Plumbing parts', members: 'Framing pieces' };
 
   function suggestionBar() {
     const st = S(), pv = st.preview, bar = $('optbar');

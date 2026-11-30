@@ -1001,13 +1001,14 @@ window.FP = window.FP || {};
   /* ---------- furniture and plants: detailed models from src/furniture3d.js, a plain box if one is missing ---------- */
   function buildItem(it) {
     let g = null;
-    if (FP.furniture3d) { try { g = FP.furniture3d.item(it.kind, it.w, it.h, T, quality, KIT); } catch (e) { console.warn('furniture model failed', it.kind, e); g = null; } }
+    const elev = M.itemElev(it);
+    if (FP.furniture3d) { try { g = FP.furniture3d.item(it.kind, it.w, it.h, T, quality, KIT, elev); } catch (e) { console.warn('furniture model failed', it.kind, e); g = null; } }
     if (!g) { g = new T.Group(); g.add(B(-it.w / 2, it.w / 2, 0, 0.8, -it.h / 2, it.h / 2, '#dddad4')); }
-    g.position.set(it.x, FLOOR, it.y);
+    g.position.set(it.x, FLOOR + elev, it.y);
     g.rotation.y = (-(it.rot || 0) * Math.PI) / 180;
     tag(shadows(g), 'item', it.id);
-    // soft contact shadow on the floor under the piece
-    if (quality && it.kind !== 'rug' && !(C.items[it.kind] || {}).big) {
+    // soft contact shadow on the floor under the piece (not for one hung off the ground)
+    if (quality && it.kind !== 'rug' && !(C.items[it.kind] || {}).big && !(elev > 0.05)) {
       const x = it.w / 2 + 0.12, z = it.h / 2 + 0.12, y = 0.003;
       g.add(shadeQuad([-x, y, -z], [x, y, -z], [x, y, z], [-x, y, z], BLOB()));
     }
@@ -1233,6 +1234,9 @@ window.FP = window.FP || {};
       root.add(rf);
     }
     if (L.furniture.visible) for (const it of p.items) if (!isSite(it)) root.add(buildItem(it));
+    // outlets, lights and plumbing parts; with the Structure, Electrical or Water tool on, the frame, cables or pipes
+    // and the walls turned to glass (systems3d.js)
+    if (FP.systems3d) FP.systems3d.build(root, p, { T, H, FLOOR, wallGroups, planeHit });
     scene.add(root);
     buildCollision(p, H);
     placeSun(p);
@@ -1534,6 +1538,14 @@ window.FP = window.FP || {};
     if (pan || st.preview) return;
 
     const all = hits(e);
+    // the Structure, Electrical and Water tools place and pick their own parts, and nothing else
+    if (FP.systems3d && FP.systems3d.active()) {
+      const r = FP.systems3d.down(e, all);
+      if (r.draw) { gesture.type = 'frameDraw'; gesture.draw = r.draw; return; } // already begun its own undo change
+      if (r.placed) { gesture = null; return; }
+      if (r.hit) { gesture.hit = r.hit; if (r.drag) { gesture.type = 'sys'; gesture.drag = r.drag; A().beginChange(); } }
+      return;
+    }
     const floorHit = all.find((x) => ['ground', 'room', 'area'].includes(x.object.userData.k));
     if ((st.tool === 'item' || st.tool === 'plant') && floorHit) {
       const pt = floorHit.point;
@@ -1591,6 +1603,12 @@ window.FP = window.FP || {};
       const rx = Math.cos(orbit.az), rz = -Math.sin(orbit.az), fx = -Math.sin(orbit.az), fz = -Math.cos(orbit.az);
       orbit.tx += (-dx * rx + dy * -fx) * k; orbit.tz += (-dx * rz + dy * -fz) * k;
       applyOrbit();
+    } else if (g.type === 'sys') {
+      g.drag(e); // an outlet along its wall, a light or a heater across the floor, or a framing piece sliding on its wall
+      syncSelection();
+    } else if (g.type === 'frameDraw') {
+      FP.systems3d.drawMove(e, g.draw, e.altKey); // Alt: pass through existing wood to make it longer
+      syncSelection();
     } else if (g.type === 'drag') {
       const pt = planeHit(e, new T.Plane(new T.Vector3(0, 1, 0), 0));
       if (!pt) return;
@@ -1615,7 +1633,9 @@ window.FP = window.FP || {};
     const g = gesture;
     gesture = null;
     if (!g) return;
-    if (g.type === 'drag' || g.type === 'slide') A().endChange(g.moved);
+    if (g.type === 'sys' && FP.systems3d) FP.systems3d.hideHud();
+    if (g.type === 'drag' || g.type === 'slide' || g.type === 'sys') A().endChange(g.moved);
+    else if (g.type === 'frameDraw') { if (FP.systems3d) FP.systems3d.hideHud(); A().endChange(true); } // adding a piece is always a change
     else if (!g.moved && !g.hit && g.type === 'orbit' && S().sel) A().select(null);
   }
 
@@ -1623,7 +1643,8 @@ window.FP = window.FP || {};
     if (S().preview) return;
     const h = hits(e).find(pickable);
     const k = h && h.object.userData.k;
-    renderer.domElement.style.cursor = k === 'item' || k === 'plant' || k === 'opening' ? 'move' : (S().tool === 'item' || S().tool === 'plant') ? 'crosshair' : 'grab';
+    const sys = FP.systems3d && FP.systems3d.cursor();
+    renderer.domElement.style.cursor = sys || (k === 'item' || k === 'plant' || k === 'opening' ? 'move' : (S().tool === 'item' || S().tool === 'plant') ? 'crosshair' : 'grab');
   }
 
   function onWheel(e) {
@@ -1729,7 +1750,16 @@ window.FP = window.FP || {};
   }
   // Orbit camera gliding to a spot (the irrigation zone that is running); any drag or scroll cancels it.
   let glide = null;
-  function focus(x, z, dist) { if (!camera || walk.on) return; glide = { x, z, d: dist }; }
+  // az (optional): also turn to look along that bearing, from whichever side is the shorter turn (the build guide
+  // faces the wall being framed).
+  function focus(x, z, dist, az) {
+    if (!camera || walk.on) return;
+    glide = { x, z, d: dist };
+    if (az != null) {
+      const turn = (a) => Math.atan2(Math.sin(a - orbit.az), Math.cos(a - orbit.az)), t0 = turn(az), t1 = turn(az + Math.PI);
+      glide.az = orbit.az + (Math.abs(t0) <= Math.abs(t1) ? t0 : t1);
+    }
+  }
   function loop(t) {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.05, (t - (last || t)) / 1000);
@@ -1738,7 +1768,9 @@ window.FP = window.FP || {};
     if (glide && !walk.on && !gesture) {
       const k = 1 - Math.exp(-dt * 2.5);
       orbit.tx += (glide.x - orbit.tx) * k; orbit.tz += (glide.z - orbit.tz) * k; orbit.dist += (glide.d - orbit.dist) * k;
-      if (Math.abs(glide.x - orbit.tx) + Math.abs(glide.z - orbit.tz) + Math.abs(glide.d - orbit.dist) < 0.02) glide = null;
+      const turn = glide.az == null ? 0 : glide.az - orbit.az;
+      orbit.az += turn * k;
+      if (Math.abs(glide.x - orbit.tx) + Math.abs(glide.z - orbit.tz) + Math.abs(glide.d - orbit.dist) + Math.abs(turn) < 0.02) glide = null;
       applyOrbit();
     }
     const water = FP.irrigation3d ? FP.irrigation3d.tick(dt, walk.on) : false;
@@ -1822,7 +1854,7 @@ window.FP = window.FP || {};
     feel: () => feel, setFeel(v) { feel = Math.max(1, Math.min(1.5, Math.round(v * 20) / 20)); save('fp.feel', feel); dirty = true; },
     straight: () => straight, setStraight(v) { straight = !!v; save('fp.straight', straight ? 1 : 0); dirty = true; },
     time: () => hour, setTime(h) { hour = Math.max(6, Math.min(19, h)); save('fp.time', hour); if (scene && root) placeSun(A().shownProject()); },
-    toggleFullscreen, focus,
+    toggleFullscreen, focus, redraw() { dirty = true; },
     // Stand at plan point (x, y) facing yaw degrees (0 = north, 90 = west), looking pitch degrees up; starts walking if needed.
     walkTo(x, y, yawDeg, pitchDeg) { if (!walk.on) startWalk(); walk.x = x; walk.z = y; walk.yaw = ((yawDeg || 0) * Math.PI) / 180; walk.pitch = ((pitchDeg || 0) * Math.PI) / 180; dirty = true; },
     isActive: () => active, isWalking: () => walk.on, isLocked: () => walk.locked, roofShown: () => showRoof

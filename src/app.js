@@ -284,7 +284,9 @@ window.FP = window.FP || {};
     FP.editor.drawOverlay();
     if (state.mode === '3d') FP.view3d.syncSelection();
   }
-  const TOOLS_3D = ['select', 'hand', 'item', 'plant'];
+  // Structure, Electrical and Water work in the 3D view only (systems3d.js)
+  const SYSTEMS = ['structure', 'electric', 'water'];
+  const TOOLS_3D = ['select', 'hand', 'item', 'plant'].concat(SYSTEMS);
   function setTool(t) {
     if (state.preview) return;
     // "Backyard" is the furniture tool narrowed to its own library: pools, quinchos, courts and the well
@@ -306,12 +308,18 @@ window.FP = window.FP || {};
       else state.opts.irr.part = 'select';
       refresh();
     }
+    // a system's parts are picked with its own tool only, and its tool shows the house in its own way
+    const sys = SYSTEMS.includes(t) || SYSTEMS.includes(state.tool);
+    if (sys && t !== state.tool) { state.sel = null; state.multi = []; }
     state.tool = t;
+    if (SYSTEMS.includes(t) && state.mode !== '3d') { setMode('3d'); if (state.mode !== '3d') state.tool = 'select'; }
     FP.editor.resetTool();
     FP.panels.updateTool();
+    if (sys) refresh();
   }
   function setMode(m) {
     if (m === state.mode) return;
+    if (m !== '3d' && SYSTEMS.includes(state.tool)) { state.tool = 'select'; state.sel = null; FP.editor.resetTool(); }
     if (m === '3d') {
       state.mode = '3d';
       if (!TOOLS_3D.includes(state.tool)) { state.tool = 'select'; FP.editor.resetTool(); }
@@ -374,6 +382,9 @@ window.FP = window.FP || {};
     if (s.k === 'item' || s.k === 'plant' || s.k === 'sprinkler') { c.x += d; c.y += d; }
     if (s.k === 'zone') { c.valve = { x: c.valve.x + 0.45, y: c.valve.y }; c.name += ' copy'; c.color = FP.irrigation.nextColor(state.project); }
     if (s.k === 'opening' || s.k === 'gate') c.pos += c.w + 0.3;
+    // framing pieces, wiring devices and garden taps: the copy sits a step along (the inlet, heater and sewer are one each)
+    if (s.k === 'plumb' && c.kind !== 'tap') return;
+    if (s.k === 'member' || s.k === 'elec' || s.k === 'plumb') { if (!c.wall) { c.x += d; c.y += d; } else if (c.kind === 'h') c.y += 0.3; else c.pos += 0.4; }
     if (s.k === 'room') c.name = c.name + ' copy';
     mutate((p) => { M.list(p, s.k).push(c); if (s.k === 'opening') M.clampOpening(p, c); if (s.k === 'gate') M.clampGate(p, c); });
     select({ k: s.k, id: c.id });
@@ -410,6 +421,10 @@ window.FP = window.FP || {};
       if (!e) return;
       if (e.pts) e.pts = e.pts.map((q) => ({ x: G.round(q.x + dx), y: G.round(q.y + dy) }));
       else if (s.k === 'opening') { const v = M.wallVec(M.find(p, 'wall', e.wall)); e.pos += dx * v.ux + dy * v.uy; M.clampOpening(p, e); }
+      else if (s.k === 'member' || s.k === 'elec' || s.k === 'plumb') {
+        if (!e.wall) { e.x = G.round(e.x + dx); e.y = G.round(e.y + dy); }
+        else if (e.kind !== 'h') { const v = M.wallVec(M.find(p, 'wall', e.wall)); e.pos = G.round(Math.max(0, Math.min(v.L, e.pos + dx * v.ux + dy * v.uy))); }
+      }
       else if (s.k === 'gate') { const fe = M.find(p, 'fence', e.fence); if (fe) { const v = M.wallVec(fe); e.pos += dx * v.ux + dy * v.uy; M.clampGate(p, e); } }
       else if (s.k === 'fence') { e.x1 = G.round(e.x1 + dx); e.y1 = G.round(e.y1 + dy); e.x2 = G.round(e.x2 + dx); e.y2 = G.round(e.y2 + dy); }
       else if (s.k === 'zone') e.valve = { x: G.round(e.valve.x + dx), y: G.round(e.valve.y + dy) };
@@ -656,7 +671,7 @@ window.FP = window.FP || {};
     }
   }
 
-  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', i: 'irrigation', l: 'laser', z: 'zone', m: 'measure' };
+  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', i: 'irrigation', l: 'laser', z: 'zone', m: 'measure', b: 'structure', e: 'electric', u: 'water' };
   function onKey(e) {
     if (e.key === 'Shift') FP.editor.setModifier('shift', true);
     if (e.key === 'Alt') FP.editor.setModifier('alt', true);
