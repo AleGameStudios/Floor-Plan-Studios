@@ -46,7 +46,7 @@ window.FP = window.FP || {};
     }).filter(Boolean);
     const clear = p.openings.map((op) => keepClear(p, op)).filter(Boolean);
 
-    const keptItems = p.items.filter((it) => !(o.furnish && o.replaceItems && inScope(p, it, scope)));
+    const keptItems = p.items.filter((it) => isSiteItem(it) || !(o.furnish && o.replaceItems && inScope(p, it, scope)));
     const keptPlants = o.landscape && o.replaceLandscape ? [] : p.plants;
     const keptAreas = o.landscape && o.replaceLandscape ? [] : p.areas;
 
@@ -118,6 +118,8 @@ window.FP = window.FP || {};
     return { system: SYSTEM, prompt, schema, timeoutSec: 900 };
   }
 
+  // Pools, quinchos, courts and the well are part of the plot, not furniture: furnishing never replaces them.
+  const isSiteItem = (it) => (C.items[it.kind] || {}).layer === 'landscape';
   function inScope(p, it, scope) {
     const room = p.rooms.find((r) => G.pointInPoly(it, r.pts));
     if (!scope) return true;
@@ -130,7 +132,7 @@ window.FP = window.FP || {};
   function apply(p, data, o) {
     const scope = o.roomIds && o.roomIds.length ? new Set(o.roomIds) : null;
     const out = { items: 0, plants: 0, areas: 0, floors: 0, skipped: 0 };
-    if (o.furnish && o.replaceItems) p.items = p.items.filter((it) => !inScope(p, it, scope));
+    if (o.furnish && o.replaceItems) p.items = p.items.filter((it) => isSiteItem(it) || !inScope(p, it, scope));
     if (o.landscape && o.replaceLandscape) { p.plants = []; p.areas = []; }
 
     for (const it of data.items || []) {
@@ -193,6 +195,7 @@ window.FP = window.FP || {};
     '- rooms: outline polygon [[x, y], ...] on wall centre lines, no repeated closing point.',
     '  Room sizes the owner gives, and sizes written on drawings, are CLEAR sizes between wall faces. A room\'s centre-line outline is its clear size plus half the thickness of each wall around it: a 3 × 3 m room inside 0.12 m walls is 3.12 × 3.12 m on centre lines; with one 0.2 m exterior wall on a side it is 3.16 m that way.',
     '  kind: ' + Object.keys(C.roomKinds).join(', ') + '. use: indoor (enclosed, counts as house area), covered (roof only: gallery, porch, carport), outdoor.',
+    '  cover (covered rooms only): house puts it under the house roof, which reaches over it; own gives it a flat roof of its own. Use own for indoor and outdoor rooms.',
     '  floor: ' + Object.keys(C.floors).join(', ') + '.',
     '- areas: ground surfaces of the plot outside the house, polygon pts plus material (' + Object.entries(C.materials).filter(([k]) => k !== 'lawn').map(([k, d]) => k + ' = ' + d.label).join(', ') + '). Use asphalt, crushed, dirt or cobble for roads and driveways, and flagstone, setts, brick, pebbles, granite or pavers for paths, as fits the style. Later areas draw on top. Undrawn ground is lawn, so never add lawn.',
     '  floor_color and wall_color: "#rrggbb" for that room\'s floor finish and wall paint, or "" for the defaults (floor type\'s standard colour, the house paint).',
@@ -221,7 +224,7 @@ window.FP = window.FP || {};
       openings: p.openings.map((o) => ({ id: o.id, wall: o.wall, pos: r2(o.pos), w: o.w, h: o.h, sill: o.sill, type: o.type, hinge: o.hinge || 'start', side: o.side || 1 })),
       rooms: p.rooms.map((r) => {
         const c = M.clearSize(p, r);
-        return { id: r.id, name: r.name, kind: r.kind, use: r.use, floor: r.floor, floor_color: r.floorColor || '', wall_color: r.wallColor || '', pts: r.pts.map((q) => [r2(q.x), r2(q.y)]), clear_size: c ? [r2(c.w), r2(c.h)] : null, clear_area_m2: r2(M.clearArea(p, r)) };
+        return { id: r.id, name: r.name, kind: r.kind, use: r.use, cover: r.cover === 'house' ? 'house' : 'own', floor: r.floor, floor_color: r.floorColor || '', wall_color: r.wallColor || '', pts: r.pts.map((q) => [r2(q.x), r2(q.y)]), clear_size: c ? [r2(c.w), r2(c.h)] : null, clear_area_m2: r2(M.clearArea(p, r)) };
       }),
       look: { style: p.settings.style.preset, roof: p.settings.roof.type, roofing: p.settings.roof.material, roof_color: p.settings.roof.color, wall_finish: p.settings.style.finish, exterior_color: p.settings.style.extColor, paint: p.settings.style.wall },
       areas: p.areas.map((a) => ({ id: a.id, name: a.name, material: a.material, pts: a.pts.map((q) => [r2(q.x), r2(q.y)]) })),
@@ -243,7 +246,7 @@ window.FP = window.FP || {};
       lot: obj({ w: n, h: n }),
       walls: { type: 'array', items: obj({ id: s, x1: n, y1: n, x2: n, y2: n, t: n, kind: en(['exterior', 'interior']) }) },
       openings: { type: 'array', items: obj({ id: s, wall: s, pos: n, w: n, h: n, sill: n, type: en(Object.keys(C.openings)), hinge: en(['start', 'end']), side: n }) },
-      rooms: { type: 'array', items: obj({ id: s, name: s, kind: en(Object.keys(C.roomKinds)), use: en(Object.keys(C.uses)), floor: en(Object.keys(C.floors)), floor_color: s, wall_color: s, pts: poly }) },
+      rooms: { type: 'array', items: obj({ id: s, name: s, kind: en(Object.keys(C.roomKinds)), use: en(Object.keys(C.uses)), cover: en(['own', 'house']), floor: en(Object.keys(C.floors)), floor_color: s, wall_color: s, pts: poly }) },
       look: obj({ style: en(['keep'].concat(Object.keys(C.styles))), roof: en(['keep'].concat(Object.keys(C.roofs))), roofing: en(['keep'].concat(Object.keys(C.roofMaterials))), wall_finish: en(['keep'].concat(Object.keys(C.wallFinishes))), roof_color: s, exterior_color: s, paint: s }),
       areas: { type: 'array', items: obj({ id: s, name: s, material: en(Object.keys(C.materials).filter((k) => k !== 'lawn')), pts: poly }) },
       plants: { type: 'array', items: obj({ id: s, kind: en(Object.keys(C.plants)), x: n, y: n, r: n }) },
@@ -341,6 +344,9 @@ window.FP = window.FP || {};
         const old = cur.rooms.find((q) => q.id === room.id);
         if (old && old.wallColor) room.wallColor = old.wallColor;
         if (old && old.floorColor && old.floor === room.floor) room.floorColor = old.floorColor;
+        // the ridge the owner set for the building stays with its rooms
+        if (old && old.roofShape) room.roofShape = old.roofShape;
+        if (r.cover === 'house') room.cover = 'house';
         if (HEX.test(r.wall_color)) room.wallColor = r.wall_color.toLowerCase(); else if (r.wall_color === '') room.wallColor = null;
         if (HEX.test(r.floor_color)) room.floorColor = r.floor_color.toLowerCase(); else if (r.floor_color === '') room.floorColor = null;
         return room;
@@ -395,7 +401,13 @@ window.FP = window.FP || {};
     }
     if (take('items')) {
       next.items = data.items.filter((it) => C.items[it.kind] && [it.x, it.y, it.w, it.h].every(fin))
-        .map((it) => ({ id: idOf(it.id, 'i'), kind: it.kind, x: G.round(it.x), y: G.round(it.y), w: G.round(Math.max(0.15, Math.min(8, it.w))), h: G.round(Math.max(0.15, Math.min(8, it.h))), rot: (((Math.round((fin(it.rot) ? it.rot : 0) / 90) * 90) % 360) + 360) % 360 }));
+        .map((it) => {
+          const o = { id: idOf(it.id, 'i'), kind: it.kind, x: G.round(it.x), y: G.round(it.y), w: G.round(Math.max(0.15, Math.min(8, it.w))), h: G.round(Math.max(0.15, Math.min(8, it.h))), rot: (((Math.round((fin(it.rot) ? it.rot : 0) / 90) * 90) % 360) + 360) % 360 };
+          // a well keeps the pump's flow and pressure
+          const old = it.kind === 'well' && cur.items.find((q) => q.id === o.id && q.kind === 'well');
+          if (old) { o.flow = old.flow; o.pressure = old.pressure; }
+          return o;
+        });
     }
     return M.normalize(next);
   }
@@ -412,7 +424,7 @@ window.FP = window.FP || {};
   // What changed between two projects, by id.
   function diff(a, b) {
     const out = { lists: {}, changedIds: new Set(), total: 0 };
-    for (const key of ['walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items']) {
+    for (const key of ['walls', 'openings', 'rooms', 'areas', 'plants', 'fences', 'gates', 'items', 'zones', 'sprinklers', 'drips']) {
       const before = new Map((a[key] || []).map((e) => [e.id, canon(e)]));
       const after = new Map((b[key] || []).map((e) => [e.id, canon(e)]));
       const d = { added: 0, removed: 0, changed: 0 };
@@ -524,6 +536,7 @@ window.FP = window.FP || {};
       sel,
       '',
       'AREAS (clear floor inside the walls): indoor ' + r2(st.indoor) + ' m², covered ' + r2(st.covered) + ' m², outdoor rooms ' + r2(st.outdoor) + ' m²; lot ' + r2(st.lot) + ' m².',
+      irrigationNote(p),
       '',
       history.length ? 'CONVERSATION SO FAR:\n' + history.join('\n') : 'This is the start of the conversation.',
       '',
@@ -537,5 +550,165 @@ window.FP = window.FP || {};
     return { system: CHAT_SYSTEM, prompt, schema: chatSchema(), timeoutSec: 900 };
   }
 
-  FP.claude = { buildPlaceRequest, placement, buildRequest, buildChatRequest, apply, buildDesignRequest, buildImageRequest, proposal, diff, furnishProposal };
+  /* ---------- irrigation: Claude lays out zones, valves, sprinklers and drip lines; the app routes the pipes ---------- */
+  function irrigationNote(p) {
+    const I = FP.irrigation, w = I.well(p);
+    const drip = p.drips.reduce((a, d) => a + I.polyLen(d.pts, d.closed), 0);
+    return 'IRRIGATION: ' + (p.zones.length ? p.zones.length + ' zones (' + p.zones.map((z) => z.name + ', ' + z.kind + ', ' + r2(I.zoneInfo(p, z).flow) + ' L/min').join('; ') + '), ' + p.sprinklers.length + ' sprinklers, ' + r2(drip) + ' m of drip line' : 'none designed yet') +
+      (w ? '; water well at (' + r2(w.x) + ', ' + r2(w.y) + '), ' + w.flow + ' L/min at ' + w.pressure + ' bar' : '; no water well placed') +
+      '. Irrigation is designed with the Irrigation tool (key I), which has its own "Design with Claude" button. You cannot change irrigation from this chat: if the owner asks for it, tell them to use that tool.';
+  }
+
+  const IRR_SYSTEM = 'You are an experienced landscape irrigation designer. You lay out residential irrigation systems (pop-up spray heads, ' +
+    'gear-driven rotors and drip lines) on an exact metric site plan, so the lawn gets even head-to-head coverage without watering the house, ' +
+    'the pool or the paving, hedges and beds get drip, and every zone stays within what the well can supply. Reply only with data that matches the JSON schema.';
+
+  // o: { flow, pressure, hedges, beds, trees, replace, wishes }
+  function buildIrrigationRequest(p, o) {
+    const I = FP.irrigation, CI = C.irrigation, w = I.well(p), map = I.asciiMap(p);
+    const flow = o.flow || (w ? w.flow : CI.well.flow), pressure = o.pressure || (w ? w.pressure : CI.well.pressure), cap = r2(flow * CI.use);
+    const pl = (pts) => pts.map((q) => [r2(q.x), r2(q.y)]);
+    const corners = (it) => pl(I.itemCorners(it));
+    const code = (it) => I.SITE_CODE[it.kind];
+    const wide = (a) => { const per = I.polyLen(a.pts, true); return per > 0 ? r2((2 * G.area(a.pts)) / per) : 0; };
+    const site = {
+      lot: { w: p.lot.w, h: p.lot.h },
+      well: w ? { x: r2(w.x), y: r2(w.y), flow_l_min: flow, pressure_bar: pressure, max_flow_per_zone_l_min: cap } : null,
+      lawn_regions: I.lawnRegions(p).slice(0, 30).map((r, i) => ({ id: 'L' + (i + 1), area_m2: r2(r.area), bbox: r.bbox })),
+      buildings: p.rooms.filter((r) => r.use !== 'outdoor').map((r) => ({ name: r.name, roofed: r.use, pts: pl(r.pts) }))
+        .concat(p.items.filter((it) => code(it) === I.BUILDING).map((it) => ({ name: C.items[it.kind].label, roofed: 'covered', pts: corners(it) }))),
+      pools_and_water: p.items.filter((it) => code(it) === I.WATER).map((it) => ({ name: C.items[it.kind].label, pts: corners(it) }))
+        .concat(p.areas.filter((a) => a.material === 'water').map((a) => ({ name: a.name, pts: pl(a.pts) }))),
+      paving: p.areas.filter((a) => !['lawn', 'mulch', 'hedge', 'water'].includes(a.material)).map((a) => ({ name: a.name, material: a.material, pts: pl(a.pts) }))
+        .concat(p.rooms.filter((r) => r.use === 'outdoor').map((r) => ({ name: r.name, material: 'terrace', pts: pl(r.pts) })))
+        .concat(p.items.filter((it) => code(it) === I.HARD && it.kind !== 'well').map((it) => ({ name: C.items[it.kind].label, material: 'court', pts: corners(it) }))),
+      drawn_lawn: p.areas.filter((a) => a.material === 'lawn').map((a) => ({ name: a.name, pts: pl(a.pts) }))
+        .concat(p.items.filter((it) => code(it) === I.LAWN).map((it) => ({ name: C.items[it.kind].label + ' (sports turf)', pts: corners(it) }))),
+      hedges: p.areas.filter((a) => a.material === 'hedge').map((a) => ({ name: a.name, width_m: wide(a), pts: pl(a.pts) })),
+      garden_beds: p.areas.filter((a) => a.material === 'mulch').map((a) => ({ name: a.name, pts: pl(a.pts) })),
+      plants: p.plants.map((pt) => ({ kind: pt.kind, x: r2(pt.x), y: r2(pt.y), canopy_r: pt.r })),
+      fences: p.fences.map((fe) => ({ from: [r2(fe.x1), r2(fe.y1)], to: [r2(fe.x2), r2(fe.y2)] }))
+    };
+    if (!o.replace && (p.zones.length || p.sprinklers.length || p.drips.length)) {
+      site.existing_irrigation = {
+        zones: p.zones.map((z) => ({ id: z.id, name: z.name, kind: z.kind, valve: [r2(z.valve.x), r2(z.valve.y)], flow_l_min: r2(I.zoneInfo(p, z).flow) })),
+        heads: p.sprinklers.map((h) => ({ zone: h.zone, kind: h.kind, x: r2(h.x), y: r2(h.y), radius: h.r, arc: h.arc, start: h.dir })),
+        drips: p.drips.map((d) => ({ zone: d.zone, pts: pl(d.pts), closed: d.closed }))
+      };
+    }
+    const tasks = ['- Water the lawn with pop-up spray heads and/or rotors.'];
+    tasks.push(o.hedges ? '- Put drip line on every hedge (living fence). A row of shrubs or conifers standing close together also counts as a hedge.' : '- Do not put drip line on hedges.');
+    tasks.push(o.beds ? '- Put drip line in the garden beds.' : '- Do not put drip line in garden beds.');
+    tasks.push(o.trees ? '- Give each tree and shrub that stands outside the lawn a drip ring.' : '- No drip rings around trees.');
+    if (!w) tasks.push('- There is no well yet: choose where to drill it in "well" (on open ground, at least 2 m from the house, the pool and the lot edge, near where the valves will go). Plan with ' + flow + ' L/min at ' + pressure + ' bar.');
+    else tasks.push('- The well is placed; return its current position in "well".');
+    if (site.existing_irrigation) tasks.push('- Keep the existing irrigation as it is and add only what is missing. New heads and drip lines may join an existing zone by using its id, or new zones.');
+    const prompt = [
+      'TASK: design the irrigation system of this plot. Water comes from the well. The app routes all pipes itself (a main line from the well to the valves, and from each valve to its heads and drip lines), so you place only zones, valves, heads and drip lines.',
+      ...tasks,
+      o.wishes ? '- Owner\'s wishes: ' + o.wishes : '- No particular wishes.',
+      '',
+      'COORDINATES',
+      '- Metres. x grows east (right), y grows south (down). The lot spans x 0..' + p.lot.w + ' and y 0..' + p.lot.h + '.',
+      '- Angles in degrees: 0 = east (+x), 90 = south (+y), 180 = west, 270 = north, increasing clockwise as seen on the plan. A head waters from "start" clockwise through "arc" degrees.',
+      '',
+      'EQUIPMENT',
+      '- spray: pop-up spray, throw radius 1.5 to 5.5 m (adjustable nozzle), about 40 mm/h. Use for lawn strips and areas narrower than about 8 m, small or curved lawns.',
+      '- rotor: gear-driven rotor, throw radius 5 to 15 m, about 13 mm/h. Use for open lawn wider than about 8 m.',
+      '- Flow of a head in L/min = precipitation (mm/h) × radius² × (arc / 360) / 60. A 4 m full-circle spray uses 10.7 L/min; a 9 m full-circle rotor 17.6 L/min; a 4 m half-circle spray 5.3 L/min.',
+      '- drip: 16 mm drip line with 2 L/h emitters every 33 cm, ' + CI.drip.lph + ' L/h per metre (0.1 L/min per metre).',
+      '- Pressure: sprays need about 2 bar, rotors about 2.5 bar. The well gives ' + pressure + ' bar.',
+      '',
+      'DESIGN RULES',
+      '- Head-to-head coverage: every head throws as far as its neighbours, so the spacing between neighbouring heads is at most the radius (never more than 1.1 × radius). Work one lawn region at a time: a head in every corner (arc 90), heads along every edge at that spacing (arc 180), then a grid inside (arc 360). Stand heads 0.1 to 0.2 m inside the lawn edge.',
+      '- Heads stand only on lawn ("." on the map). Never on paving, in hedges, beds, buildings or pools. Do not water the house walls, the pool, paving, the street or the neighbours: point arcs away from them. The app fine-tunes each arc to the exact lawn shape, so a sensible start and arc is enough.',
+      '- Zones: one valve per zone. Never mix sprays and rotors in one zone; drip always gets its own zones. Group heads that stand together (front lawn, back lawn, side strip). Each zone\'s total flow must stay at or below ' + cap + ' L/min (' + Math.round(CI.use * 100) + '% of the well); split bigger areas into more zones. Usually 3 to 8 zones for a house.',
+      '- Valves: put all valves together in one valve box on lawn or a bed, 0.45 m apart in a row, near the well or near the house on the way to the lawns. Never inside a building or pool, never on paving.',
+      '- minutes: run time per watering: about 8 to 12 for sprays, 25 to 40 for rotors, 30 to 60 for drip.',
+      '- Drip lines are polylines ("pts" in order, at least 2 points). Hedges: one line along the middle of a hedge up to 0.8 m wide; two parallel lines 0.2 m in from each side for wider hedges (draw them as one zig-zag polyline), ending 0.2 m before the hedge ends. Beds: a zig-zag with lines 0.45 m apart. Drip rings: a closed polyline ("closed": true) of 8 points at about 60% of the canopy radius around the trunk, not under paving.',
+      '- "summary": two or three plain sentences for the owner: the zones and why they are split that way. "notes": one or two sentences of watering advice (time of day, how often).',
+      '',
+      'SITE MAP: one character per ' + map.cell + ' m cell. Row r covers y ' + map.cell + '·r to ' + map.cell + '·(r+1), column c covers x ' + map.cell + '·c to ' + map.cell + '·(c+1); the two top lines number the columns, rows are numbered on the left.',
+      'Legend: . lawn (irrigate)  b garden bed  h hedge  # paving, deck, court or terrace  H house or roofed building  ~ pool or water  T tree trunk  s shrub or flowers  W well',
+      map.text,
+      '',
+      'SITE (JSON; polygons are [[x, y], ...]; lawn_regions are the connected patches of lawn with their bounding boxes):',
+      JSON.stringify(site)
+    ].join('\n');
+
+    const n = { type: 'number' }, str = { type: 'string' };
+    const obj = (props) => ({ type: 'object', properties: props, required: Object.keys(props) });
+    const schema = obj({
+      summary: str,
+      well: obj({ x: n, y: n }),
+      zones: { type: 'array', items: obj({ id: str, name: str, kind: { type: 'string', enum: Object.keys(CI.zoneKinds) }, valve_x: n, valve_y: n, minutes: n }) },
+      heads: { type: 'array', items: obj({ zone: str, kind: { type: 'string', enum: Object.keys(CI.heads) }, x: n, y: n, radius: n, arc: n, start: n }) },
+      drips: { type: 'array', items: obj({ zone: str, pts: { type: 'array', items: { type: 'array', items: n } }, closed: { type: 'boolean' } }) },
+      notes: str
+    });
+    return { system: IRR_SYSTEM, prompt, schema, timeoutSec: 900 };
+  }
+
+  // Check Claude's layout and merge it into a copy of the project: heads nudged onto the lawn (or left out), arcs
+  // fitted to the lawn, every zone given a valve and a colour, and zones the well cannot supply split.
+  // o: { replace, flow, pressure, split }. Returns { project, counts }.
+  function irrigationProposal(cur, data, o) {
+    const I = FP.irrigation, CI = C.irrigation;
+    const next = JSON.parse(JSON.stringify(cur));
+    const counts = { zones: 0, heads: 0, drips: 0, dripLen: 0, skipped: 0, moved: 0, split: 0, well: null };
+    if (o.replace) { next.zones = []; next.sprinklers = []; next.drips = []; }
+    const inLot = (x, y) => ({ x: G.round(Math.max(0.1, Math.min(next.lot.w - 0.1, x)), 2), y: G.round(Math.max(0.1, Math.min(next.lot.h - 0.1, y)), 2) });
+    let w = I.well(next);
+    if (!w && data.well && fin(data.well.x) && fin(data.well.y)) {
+      const q = inLot(data.well.x, data.well.y), d = C.items.well;
+      w = { id: M.uid('i'), kind: 'well', x: q.x, y: q.y, w: d.w, h: d.h, rot: 0, flow: o.flow || CI.well.flow, pressure: o.pressure || CI.well.pressure };
+      next.items.push(w);
+      counts.well = q;
+    }
+    if (w && o.flow) { w.flow = o.flow; w.pressure = o.pressure || w.pressure; }
+    const ids = new Map(next.zones.map((z) => [z.id, z.id]));
+    for (const z of Array.isArray(data.zones) ? data.zones : []) {
+      const kind = CI.zoneKinds[z.kind] ? z.kind : 'spray', d = kind === 'drip' ? CI.drip : CI.heads[kind];
+      const nz = { id: M.uid('z'), name: String(z.name || '').slice(0, 60) || 'Zone ' + (next.zones.length + 1), kind, color: I.nextColor(next), valve: null, minutes: Math.round(Math.max(1, Math.min(240, fin(z.minutes) ? z.minutes : d.minutes))) };
+      if (fin(z.valve_x) && fin(z.valve_y)) {
+        const q = inLot(z.valve_x, z.valve_y), c = I.classifyPoint(next, q.x, q.y);
+        if (c !== I.BUILDING && c !== I.WATER) nz.valve = q;
+      }
+      if (!nz.valve) nz.valve = I.valveSlot(next);
+      next.zones.push(nz);
+      ids.set(String(z.id), nz.id);
+    }
+    for (const h of Array.isArray(data.heads) ? data.heads : []) {
+      const zone = ids.get(String(h.zone)), kind = CI.heads[h.kind] ? h.kind : 'spray', d = CI.heads[kind];
+      if (!zone || !fin(h.x) || !fin(h.y)) { counts.skipped++; continue; }
+      const spot = I.findSpot(next, h.x, h.y);
+      if (!spot) { counts.skipped++; continue; }
+      if (G.len(spot, h) > 0.02) counts.moved++;
+      const head = { id: M.uid('s'), zone, kind, x: G.round(spot.x, 2), y: G.round(spot.y, 2), r: G.round(Math.max(d.rMin, Math.min(d.rMax, fin(h.radius) ? h.radius : d.r)), 2), arc: Math.round(Math.max(20, Math.min(360, fin(h.arc) ? h.arc : 360))), dir: Math.round((((fin(h.start) ? h.start : 0) % 360) + 360) % 360), fit: true };
+      I.refit(next, [head]);
+      next.sprinklers.push(head);
+      counts.heads++;
+    }
+    for (const dl of Array.isArray(data.drips) ? data.drips : []) {
+      const zone = ids.get(String(dl.zone));
+      const pts = (Array.isArray(dl.pts) ? dl.pts : []).filter((q) => Array.isArray(q) && fin(q[0]) && fin(q[1])).map((q) => inLot(q[0], q[1]));
+      if (!zone || pts.length < 2 || I.polyLen(pts, false) < 0.3) { counts.skipped++; continue; }
+      next.drips.push({ id: M.uid('d'), zone, pts, closed: !!dl.closed && pts.length > 2 });
+      counts.drips++;
+    }
+    // a zone's type follows what is in it; zones left empty go
+    for (const z of next.zones) {
+      const hs = next.sprinklers.filter((h) => h.zone === z.id), ds = next.drips.filter((d) => d.zone === z.id);
+      if (!hs.length && ds.length) z.kind = 'drip';
+      else if (hs.length && !ds.length) z.kind = hs.filter((h) => h.kind === 'rotor').length > hs.length / 2 ? 'rotor' : 'spray';
+    }
+    const before = new Set(cur.zones.map((z) => z.id));
+    next.zones = next.zones.filter((z) => before.has(z.id) || next.sprinklers.some((h) => h.zone === z.id) || next.drips.some((d) => d.zone === z.id));
+    if (o.split !== false) counts.split = I.splitZones(next);
+    counts.zones = next.zones.filter((z) => !before.has(z.id)).length;
+    counts.dripLen = next.drips.filter((d) => !cur.drips.some((q) => q.id === d.id)).reduce((a, d) => a + I.polyLen(d.pts, d.closed), 0);
+    return { project: M.normalize(next), counts };
+  }
+
+  FP.claude = { buildPlaceRequest, placement, buildRequest, buildChatRequest, apply, buildDesignRequest, buildImageRequest, proposal, diff, furnishProposal, buildIrrigationRequest, irrigationProposal };
 })();

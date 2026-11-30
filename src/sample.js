@@ -115,6 +115,8 @@ FP.sample = function () {
   item('car', 23.25, 24.8, 0);
   item('outdoor-table', 9, 12.6, 0); item('bbq', 9.2, 10.45, 0); item('outdoor-sofa', 7.6, 20.2, 90);
   item('lounger', 12.25, 5, 0); item('lounger', 21.75, 5, 0);
+  // the water well the irrigation draws from (Irrigation tool, key I)
+  item('well', 2.6, 25.5, 0);
   // Laid out above on wall centre lines; grow the rooms so these sizes are clear inside the walls.
   return M.toClearSizes(p);
 };

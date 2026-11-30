@@ -1088,6 +1088,14 @@ window.FP = window.FP || {};
     g.add(box(w / 2 - 0.4, w / 2 - 0.08, 0.8, 1.9, -h / 2, -h / 2 + 0.3, brick), box(w / 2 - 0.44, w / 2 - 0.04, 1.9, 1.96, -h / 2 - 0.03, -h / 2 + 0.33, stone));
   };
 
+  // water well: low concrete ring with a steel lid, the pump riser and its outlet pipe
+  ITEMS['well'] = (g, w, h) => {
+    const r = Math.min(w, h) / 2, conc = M.matte('#c9c3b8'), lid = M.metal('#8d969c'), pipe = M.matte('#2f6fb0');
+    g.add(cyl(0, 0, r, r, 0, 0.35, conc), cyl(0, 0, r * 0.72, r * 0.72, 0.35, 0.39, lid));
+    g.add(cyl(0, 0, 0.06, 0.06, 0.39, 0.78, pipe), cyl(0, 0, 0.09, 0.09, 0.6, 0.66, lid));
+    g.add(box(0, r + 0.1, 0.7, 0.78, -0.04, 0.04, pipe), box(r + 0.06, r + 0.14, 0, 0.78, -0.04, 0.04, pipe));
+  };
+
   function pitch(g, a, b) {
     const ins = Math.max(0.2, Math.min(0.8, b * 0.04)), lw = Math.max(0.08, Math.min(0.14, b * 0.007));
     const light = M.matte('#5e9d49'), dark = M.matte('#559340'), white = M.matte('#f4f4f1'), frame = M.metal('#f2f2f2');

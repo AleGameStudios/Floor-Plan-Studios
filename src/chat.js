@@ -17,7 +17,7 @@ window.FP = window.FP || {};
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } }
   };
 
-  const LABEL = { rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences', gates: 'Gates' };
+  const LABEL = { rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences', gates: 'Gates', zones: 'Irrigation zones', sprinklers: 'Sprinklers', drips: 'Drip lines' };
   const IDEAS = [
     'How big is the house, and what is the biggest room?',
     'What would you improve about this layout?',

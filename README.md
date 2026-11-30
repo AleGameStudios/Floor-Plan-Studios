@@ -23,6 +23,7 @@
 - **Plan editor** – walls, rooms, doors, windows, furniture, ground surfaces (23 materials, 15 of them path and road surfaces such as asphalt, concrete, gravel, crushed stone, decomposed granite, cobblestone, granite setts, brick, flagstone, sandstone, pavers, terracotta and grass pavers, plus lawn, beds, hedges, decks and pools), plants, fences (large boundary fences and low white picket fences, each with an adjustable height) and **gates** (ten kinds, from pedestrian and double drive gates to sliding, cantilever and picket gates, which sit in a fence and cut an opening in it), with snapping to corners, walls and grid.
 - **Backyard builder** – swimming, oval, kidney, plunge pools, a hot tub, a quincho (BBQ pavilion), a built-in parrilla, a soccer field and full or half basketball courts. Pick one in the Backyard drawer (P), set its width and depth, place it on the lot, then select it to resize or rotate it any time.
 - **Select many, group and move** – drag a box on empty ground to select several things (left to right takes what is fully inside, right to left takes anything it touches), Shift-click or Ctrl-click to add or remove one, Ctrl+A for everything. Drag any selected part to move the lot, type an exact position, rotate 90° (`[` `]`), duplicate or delete them together. **Group** (Ctrl+G) keeps them together, saved with the design, so one click selects and moves the whole group; Ungroup is Ctrl+Shift+G. "Select whole house" on a room picks up its walls, doors, windows, furniture and plants.
+- **Irrigation** – place the water well, then lay out zones, pop-up sprays, rotors and drip lines (for hedges, beds and trees). While the Irrigation tool (I) is on, the rest of the plan fades so zones and pipes stand out. Pipes route themselves from the well to the valve box and on to every sprinkler, around the house and the pool. Each sprinkler's arc turns away from walls, paving and the pool by itself. The panel checks every zone against the well's flow and pressure, shows lawn coverage and dry spots, and lists the materials. **Design with Claude** lays out the whole system around your lawn, house, pool, paving and hedges.
 - **Live area stats** – m² per room, usable and built totals, covered areas, lot coverage, lawn and surfaces by material. Room sizes are clear floor between wall faces.
 - **Import a house** – bring a house you designed in another design onto this plot: tell Claude where it goes and which way it faces (or set the position and turn yourself), preview it, then apply.
 - **Illustrated render** – a top-down render drawn to exact proportions (floors, lawn, pool, trees, furniture, shadows, dimension lines). Export as PNG or SVG.
@@ -75,12 +76,13 @@ Good to know:
 1. **Home screen:** start a new design (**Start from scratch**, **Describe it** to Claude, or **From a floor-plan image**), open the sample house, or reopen a saved design. Your work saves itself as you go.
 2. **Set the plot:** click the empty ground, then set the lot width and depth in the panel on the right.
 3. **Draw the house:** the left rail has the tools. Walls (**W**), Rooms (**R**), Doors (**D**) and Windows (**N**). Click to place, drag to move, and the panel on the right shows the exact sizes you can type in.
-4. **Furnish and landscape:** Furniture (**F**), Backyard (**P**: pools, quincho, soccer and basketball courts), Ground surfaces (**A**: lawn, paths, roads), Plants (**T**), Fences (**G**) and Gates (**J**).
-5. **Select, group and move:** drag a box on empty ground to select many things. Press **Ctrl+G** to group them, then drag to move a whole house. **Ctrl+Z** undoes anything.
-6. **Measure:** Distance (**M**), Laser gap (**L**) and Area (**Z**) show real sizes. The **Areas** tab in the right panel shows each room's m², lot coverage and more.
-7. **See it:** the **Plan**, **Render** and **3D** buttons at the top switch views. **Walk** puts you inside the house in first person: W A S D to move, the mouse to look, Shift to run, Esc to let go of the mouse, Esc again to leave.
-8. **Ask Claude:** **Ask Claude** designs a layout, furnishes or landscapes, or changes the plan in plain English. **Chat** answers questions and makes edits as you talk. **Import house** brings a house from another saved design onto this plot, and Claude can place it where you describe.
-9. **Export:** the **Export** button saves the plan as a PNG or SVG.
+4. **Furnish and landscape:** Furniture (**F**), Backyard (**P**: pools, quincho, soccer and basketball courts, water well), Ground surfaces (**A**: lawn, paths, roads), Plants (**T**), Fences (**G**) and Gates (**J**).
+5. **Irrigation (I):** place the water well and set its flow and pressure, then click sprinklers onto the lawn and drip lines along hedges, or press **Design with Claude**. The rest of the plan fades while you work; the Plan slider sets how much shows. Export saves the irrigation plan as a picture.
+6. **Select, group and move:** drag a box on empty ground to select many things. Press **Ctrl+G** to group them, then drag to move a whole house. **Ctrl+Z** undoes anything.
+7. **Measure:** Distance (**M**), Laser gap (**L**) and Area (**Z**) show real sizes. The **Areas** tab in the right panel shows each room's m², lot coverage and more.
+8. **See it:** the **Plan**, **Render** and **3D** buttons at the top switch views. **Walk** puts you inside the house in first person: W A S D to move, the mouse to look, Shift to run, Esc to let go of the mouse, Esc again to leave.
+9. **Ask Claude:** **Ask Claude** designs a layout, furnishes or landscapes, or changes the plan in plain English. **Chat** answers questions and makes edits as you talk. **Import house** brings a house from another saved design onto this plot, and Claude can place it where you describe.
+10. **Export:** the **Export** button saves the plan as a PNG or SVG.
 
 ### If something goes wrong
 
@@ -138,7 +140,7 @@ The installer is not code-signed, so Windows SmartScreen may warn on first run (
 | Z | Measure area | J | Gates |
 | Ctrl+A | Select all | Ctrl+G | Group |
 | Shift+Ctrl+G | Ungroup | Drag on empty ground | Box select |
-| P | Backyard (pools, quinchos, courts) | | |
+| P | Backyard (pools, quinchos, courts, well) | I | Irrigation |
 | D | Doors and openings | M | Measure |
 | N | Windows | ⌘3 / ⌘4 | 3D view / Walk |
 | Alt (hold) | Turn snapping off | Space (hold) | Pan |

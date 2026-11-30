@@ -260,7 +260,26 @@ FP.catalog = {
     'parrilla': { label: 'Parrilla (built-in grill)', w: 1.6, h: 0.8, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
     'soccer': { label: 'Soccer field', w: 40, h: 22, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
     'basketball': { label: 'Basketball court', w: 28, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
-    'basketball-half': { label: 'Half basketball court', w: 14, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true }
+    'basketball-half': { label: 'Half basketball court', w: 14, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
+
+    // The water well (bore and pump) the irrigation system draws from. Also placed with the Irrigation tool.
+    'well': { label: 'Water well', w: 1.2, h: 1.2, group: 'Water & irrigation', layer: 'landscape', big: true }
+  },
+
+  // Irrigation parts. pr is the precipitation rate in mm/h at head-to-head spacing; a head's flow in L/min is
+  // pr × radius² × (arc / 360) / 60. Drip line gives lph litres per hour per metre.
+  irrigation: {
+    heads: {
+      spray: { label: 'Pop-up spray', rMin: 1.5, rMax: 5.5, r: 4, pr: 40, minutes: 10, hint: 'Small, narrow or curved lawns · 1.5 to 5.5 m throw' },
+      rotor: { label: 'Rotor', rMin: 5, rMax: 15, r: 9, pr: 13, minutes: 30, hint: 'Large open lawns · 5 to 15 m throw' }
+    },
+    drip: { label: 'Drip line', lph: 6, minutes: 45, hint: 'Hedges, beds and trees · 16 mm line, 2 L/h emitters every 33 cm' },
+    zoneKinds: { spray: { label: 'Spray' }, rotor: { label: 'Rotor' }, drip: { label: 'Drip' } },
+    // Zone colours: strong enough to read over the faded plan in both themes.
+    zoneColors: ['#1e88e5', '#e53935', '#8e24aa', '#fb8c00', '#00897b', '#d81b60', '#3949ab', '#7cb342', '#6d4c41', '#00acc1', '#c0ca33', '#5e35b1'],
+    well: { flow: 50, pressure: 3 },
+    // Share of the well's flow one zone may use.
+    use: 0.85
   },
 
   // h = opening height, sill = height of its bottom edge above the floor

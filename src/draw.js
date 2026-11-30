@@ -399,7 +399,13 @@ window.FP = window.FP || {};
     },
     'soccer': (w, h) => turned(w, h, soccer),
     'basketball': (w, h) => turned(w, h, (a, b) => basketball(a, b, false)),
-    'basketball-half': (w, h) => turned(w, h, (a, b) => basketball(a, b, true))
+    'basketball-half': (w, h) => turned(w, h, (a, b) => basketball(a, b, true)),
+    // water well: concrete ring, steel lid with ribs, the pump outlet in the middle
+    'well': (w, h) => {
+      const r = Math.min(w, h) / 2;
+      return Ci(0, 0, r, '#cfc9be', '#8c857a', 0.03) + Ci(0, 0, r * 0.7, '#8d969c', '#5b6368', 0.02) +
+        Ln(-r * 0.7, 0, r * 0.7, 0, '#6d757a', 0.03) + Ln(0, -r * 0.7, 0, r * 0.7, '#6d757a', 0.03) + Ci(0, 0, r * 0.18, '#2f6fb0', '#1d4f82', 0.015);
+    }
   };
   Object.assign(ITEM, SITE);
   const isSite = (it) => (C.items[it.kind] || {}).layer === 'landscape';
@@ -710,6 +716,8 @@ window.FP = window.FP || {};
 
   /* ---------- scene ---------- */
   // opts: { mode: 'plan'|'render', dims: bool, layers: { house, furniture, landscape } }
+  // opts.irrigation: { active, fade, coverage, dry } draws the irrigation layer on top; fade below 1 washes out the
+  // rest of the plan so zones and pipes stand out.
   function scene(p, opts) {
     opts = opts || {};
     const render = opts.mode === 'render';
@@ -718,7 +726,8 @@ window.FP = window.FP || {};
     const dark = opts.theme === 'dark';
     PL = dark ? PAL.dark : PAL.light;
     const surround = render ? (dark ? '#191b1e' : '#e7e9e1') : PL.bg;
-    let s = opts.noDefs ? '' : defs();
+    const head = opts.noDefs ? '' : defs();
+    let s = '';
 
     s += '<rect x="-60" y="-60" width="' + f(W + 120) + '" height="' + f(H + 120) + '" fill="' + surround + '"/>';
     if (render) {
@@ -796,7 +805,98 @@ window.FP = window.FP || {};
       s += '</g>';
     }
     if (opts.dims !== false) s += dimensions(p).replace('paint-order', 'stroke="' + surround + '" stroke-width=".08" paint-order');
+    const irr = opts.irrigation;
+    if (irr) {
+      const fade = irr.fade == null ? 1 : Math.max(0, Math.min(1, irr.fade));
+      if (fade < 1) s += '<rect x="-60" y="-60" width="' + f(W + 120) + '" height="' + f(H + 120) + '" fill="' + surround + '" fill-opacity="' + f(1 - fade) + '" pointer-events="none"/>';
+      s += irrigationSvg(p, Object.assign({ theme: opts.theme, mode: opts.mode }, irr));
+    }
+    return head + s;
+  }
+
+  /* ---------- irrigation ---------- */
+  // The area a head waters: a sector from dir clockwise through arc degrees (y grows south), or a full circle.
+  function sectorD(h) {
+    const r = h.r;
+    if (h.arc >= 359.5) return 'M' + f(h.x - r) + ' ' + f(h.y) + 'a' + f(r) + ' ' + f(r) + ' 0 1 0 ' + f(2 * r) + ' 0a' + f(r) + ' ' + f(r) + ' 0 1 0 ' + f(-2 * r) + ' 0Z';
+    const a0 = (h.dir * Math.PI) / 180, a1 = ((h.dir + h.arc) * Math.PI) / 180;
+    return 'M' + f(h.x) + ' ' + f(h.y) + 'L' + f(h.x + Math.cos(a0) * r) + ' ' + f(h.y + Math.sin(a0) * r) +
+      'A' + f(r) + ' ' + f(r) + ' 0 ' + (h.arc > 180 ? 1 : 0) + ' 1 ' + f(h.x + Math.cos(a1) * r) + ' ' + f(h.y + Math.sin(a1) * r) + 'Z';
+  }
+  const FONT = 'Avenir Next, Helvetica Neue, Arial, sans-serif';
+  // Head symbols on their own, for the editor's ghost and the library.
+  function headSvg(h, color, casing) {
+    let s = '';
+    if (h.kind === 'rotor') s += '<circle r=".19" fill="' + color + '" stroke="' + casing + '" stroke-width=".05"/><circle r=".07" fill="' + casing + '"/>';
+    else s += '<circle r=".14" fill="' + casing + '" stroke="' + color + '" stroke-width=".06"/><circle r=".05" fill="' + color + '"/>';
+    if (h.arc < 360) {
+      const a = ((h.dir + h.arc / 2) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+      s += '<line x1="' + f(c * 0.2) + '" y1="' + f(sn * 0.2) + '" x2="' + f(c * 0.42) + '" y2="' + f(sn * 0.42) + '" stroke="' + color + '" stroke-width=".05" stroke-linecap="round"/>';
+    }
     return s;
+  }
+  function wellSvg(w, casing, label) {
+    let s = '<circle r=".5" fill="#1565c0" stroke="' + casing + '" stroke-width=".07"/>' +
+      '<path d="M0 -.31C.12 -.14 .2 -.03 .2 .07A.2 .2 0 0 1 -.2 .07C-.2 -.03 -.12 -.14 0 -.31Z" fill="#fff"/>';
+    if (label) s += '<text y="-.7" font-size=".26" font-weight="600" text-anchor="middle" font-family="' + FONT + '" fill="#1565c0" paint-order="stroke" stroke="' + casing + '" stroke-width=".09" stroke-linejoin="round">' + esc(label) + '</text>';
+    return s;
+  }
+  // o: { active, coverage, dry, theme, mode }. Pickable (data-k) only while the Irrigation tool is active.
+  function irrigationSvg(p, o) {
+    o = o || {};
+    const I = FP.irrigation;
+    if (!I) return '';
+    const dark = o.theme === 'dark' && o.mode !== 'render';
+    const casing = dark ? '#101215' : '#ffffff', mainCol = dark ? '#7fb2ff' : '#0b4fb3', loose = '#8a8f96';
+    const zones = new Map(p.zones.map((z, i) => [z.id, { z, n: i + 1 }]));
+    const col = (id) => (zones.has(id) ? zones.get(id).z.color : loose);
+    const path = (pts) => 'M' + pts.map((q) => f(q.x) + ' ' + f(q.y)).join('L');
+    let s = '<g class="irrigation"' + (o.active ? '' : ' pointer-events="none"') + ' stroke-linecap="round" stroke-linejoin="round">';
+    // lawn no head reaches
+    if (o.dry) {
+      const cov = I.coverage(p), m = I.siteMap(p);
+      let d = '';
+      for (let k = 0; k < cov.hits.length; k++) {
+        if (m.code[k] !== I.LAWN || cov.hits[k]) continue;
+        d += 'M' + f((k % m.cols) * m.cell) + ' ' + f(((k / m.cols) | 0) * m.cell) + 'h' + m.cell + 'v' + m.cell + 'h-' + m.cell + 'z';
+      }
+      if (d) s += '<path d="' + d + '" fill="#e5484d" fill-opacity=".4" pointer-events="none"/>';
+    }
+    if (o.coverage !== false) {
+      s += '<g pointer-events="none">';
+      for (const h of p.sprinklers) { const c = col(h.zone); s += '<path d="' + sectorD(h) + '" fill="' + c + '" fill-opacity=".11" stroke="' + c + '" stroke-opacity=".6" stroke-width=".025" stroke-dasharray=".12 .08"/>'; }
+      s += '</g>';
+    }
+    // pipes: every casing first, then the colours, so crossings read cleanly
+    const lay = I.layout(p);
+    let cas = '', ln = '', bad = '';
+    const pipe = (seg, c, wd) => {
+      const d = path(seg.pts);
+      cas += '<path d="' + d + '" fill="none" stroke="' + casing + '" stroke-width="' + f(wd + 0.07) + '"/>';
+      ln += '<path d="' + d + '" fill="none" stroke="' + c + '" stroke-width="' + f(wd) + '"/>';
+      if (seg.bad) bad += '<path d="' + d + '" fill="none" stroke="#e5484d" stroke-width="' + f(wd + 0.05) + '" stroke-dasharray=".18 .14"/>';
+    };
+    for (const seg of lay.main) pipe(seg, mainCol, 0.1);
+    for (const z of p.zones) for (const seg of lay.zones[z.id] || []) pipe(seg, z.color, 0.055);
+    s += '<g pointer-events="none">' + cas + ln + bad + '</g>';
+    // drip lines: tubing with an emitter every 33 cm
+    for (const d of p.drips) {
+      const c = col(d.zone), dp = path(d.closed ? d.pts.concat([d.pts[0]]) : d.pts);
+      s += '<g data-k="drip" data-id="' + d.id + '"><path d="' + dp + '" fill="none" stroke="transparent" stroke-width=".4"/>' +
+        '<path d="' + dp + '" fill="none" stroke="' + casing + '" stroke-width=".1"/><path d="' + dp + '" fill="none" stroke="' + c + '" stroke-width=".04"/>' +
+        '<path d="' + dp + '" fill="none" stroke="' + c + '" stroke-width=".1" stroke-dasharray="0 .33"/></g>';
+    }
+    // valves, numbered by zone
+    for (const [, { z, n }] of zones) {
+      s += '<g data-k="zone" data-id="' + z.id + '" transform="translate(' + f(z.valve.x) + ' ' + f(z.valve.y) + ')"><rect x="-.22" y="-.22" width=".44" height=".44" rx=".07" fill="' + z.color + '" stroke="' + casing + '" stroke-width=".05"/>' +
+        '<text y=".09" font-size=".26" font-weight="700" text-anchor="middle" font-family="' + FONT + '" fill="#ffffff">' + n + '</text></g>';
+    }
+    for (const h of p.sprinklers) {
+      s += '<g data-k="sprinkler" data-id="' + h.id + '" transform="translate(' + f(h.x) + ' ' + f(h.y) + ')"><circle r=".32" fill="transparent"/>' + headSvg(h, col(h.zone), casing) + '</g>';
+    }
+    const w = I.well(p);
+    if (w) s += '<g data-k="item" data-id="' + w.id + '" transform="translate(' + f(w.x) + ' ' + f(w.y) + ')"><circle r=".6" fill="transparent"/>' + wellSvg(w, casing, 'Well · ' + (+w.flow).toFixed(0) + ' L/min') + '</g>';
+    return s + '</g>';
   }
 
   // A standalone SVG document of the whole lot, for export.
@@ -807,5 +907,5 @@ window.FP = window.FP || {};
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(w * ppm) + '" height="' + Math.round(h * ppm) + '" viewBox="' + f(x) + ' ' + f(y) + ' ' + f(w) + ' ' + f(h) + '">' + scene(p, opts) + '</svg>';
   }
 
-  FP.draw = { scene, documentSvg, itemSvg, plantSvg, fenceSvg, gateSvg, gateElev, defs, fm, groundTile, groundFillId };
+  FP.draw = { scene, documentSvg, itemSvg, plantSvg, fenceSvg, gateSvg, gateElev, defs, fm, groundTile, groundFillId, irrigationSvg, sectorD, headSvg, wellSvg };
 })();

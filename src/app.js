@@ -18,12 +18,16 @@ window.FP = window.FP || {};
     wheel: store.get('fp.wheel') || 'zoom',
     // snap step in metres for drawing and moving (0 = off); an app preference, not part of a design
     snap: (() => { const v = parseFloat(store.get('fp.snap')); return v >= 0 && v <= 1 ? v : 0.05; })(),
-    layers: { house: { visible: true, locked: false }, furniture: { visible: true, locked: false }, landscape: { visible: true, locked: false } },
+    // irrigation is always shown while its tool is on; visible here shows it with the other tools too
+    layers: { house: { visible: true, locked: false }, furniture: { visible: true, locked: false }, landscape: { visible: true, locked: false }, irrigation: { visible: false, locked: false } },
     opts: {
       itemSize: {}, // size to place a pool, field or other item at, per kind: [width, depth]
       wallT: 0.15, wallKind: 'auto', shape: 'rect', roomKind: 'bedroom', roomUse: 'indoor', roomWalls: true,
       material: 'concrete', plant: 'tree', fenceKind: 'large', fenceH: { large: 1.8, picket: 0.9 }, gateKind: 'garden', gateW: Object.fromEntries(Object.entries(FP.catalog.gates).map(([k, v]) => [k, v.w])), gateH: Object.fromEntries(Object.entries(FP.catalog.gates).map(([k, v]) => [k, v.h])), laserAll: false, item: 'sofa', itemRot: 0, doorType: 'door',
-      openW: { door: 0.9, sliding: 1.8, window: 1.2, opening: 1.5 }
+      openW: { door: 0.9, sliding: 1.8, window: 1.2, opening: 1.5 },
+      // Irrigation tool: the part being placed, the zone new parts go into, throw radius per head type,
+      // coverage sectors and dry spots on or off, and how visible the rest of the plan stays (0..1)
+      irr: { part: 'select', zone: null, r: { spray: 4, rotor: 9 }, coverage: true, dry: false, fade: 0.3 }
     },
     preview: null, previewShow: 'suggestion', claudeOpts: null
   };
@@ -233,17 +237,27 @@ window.FP = window.FP || {};
     if (state.mode === '3d') FP.view3d.syncSelection();
   }
   const TOOLS_3D = ['select', 'hand', 'item', 'plant'];
-  const SITE_GROUP = 'Pools, quinchos & sports';
   function setTool(t) {
     if (state.preview) return;
-    // "Pools & courts" is the furniture tool narrowed to its own library
+    // "Backyard" is the furniture tool narrowed to its own library: pools, quinchos, courts and the well
     if (t === 'site' || t === 'item') {
       const site = t === 'site', cur = FP.catalog.items[state.opts.item];
       state.site = site;
-      if (!cur || (cur.group === SITE_GROUP) !== site) state.opts.item = site ? 'pool' : 'sofa';
+      if (!cur || (cur.layer === 'landscape') !== site) state.opts.item = site ? 'pool' : 'sofa';
       t = 'item';
     }
     if (state.mode === '3d' && !TOOLS_3D.includes(t)) { setMode('plan'); toast('Switched to Plan to draw.'); }
+    // Irrigation parts can only be selected with the Irrigation tool, and it picks nothing but them and the well.
+    const wasIrr = state.tool === 'irrigation', isIrr = t === 'irrigation';
+    if (wasIrr !== isIrr) {
+      const keep = (r) => (FP.irrigation.KINDS.has(r.k) || (r.k === 'item' && FP.irrigation.isWell(M.find(state.project, 'item', r.id)))) === isIrr;
+      const refs = curRefs().filter(keep);
+      state.sel = null; state.multi = [];
+      if (refs.length > 1) state.multi = refs; else state.sel = refs[0] || null;
+      if (isIrr) { const z = state.project.zones; if (!z.some((q) => q.id === state.opts.irr.zone)) state.opts.irr.zone = z.length ? z[0].id : null; }
+      else state.opts.irr.part = 'select';
+      refresh();
+    }
     state.tool = t;
     FP.editor.resetTool();
     FP.panels.updateTool();
@@ -309,7 +323,8 @@ window.FP = window.FP || {};
     const d = 0.5;
     if (c.pts) c.pts = c.pts.map((q) => ({ x: q.x + d, y: q.y + d }));
     if (s.k === 'wall' || s.k === 'fence') { c.x1 += d; c.y1 += d; c.x2 += d; c.y2 += d; }
-    if (s.k === 'item' || s.k === 'plant') { c.x += d; c.y += d; }
+    if (s.k === 'item' || s.k === 'plant' || s.k === 'sprinkler') { c.x += d; c.y += d; }
+    if (s.k === 'zone') { c.valve = { x: c.valve.x + 0.45, y: c.valve.y }; c.name += ' copy'; c.color = FP.irrigation.nextColor(state.project); }
     if (s.k === 'opening' || s.k === 'gate') c.pos += c.w + 0.3;
     if (s.k === 'room') c.name = c.name + ' copy';
     mutate((p) => { M.list(p, s.k).push(c); if (s.k === 'opening') M.clampOpening(p, c); if (s.k === 'gate') M.clampGate(p, c); });
@@ -328,6 +343,8 @@ window.FP = window.FP || {};
       return;
     }
     const s = state.sel;
+    // [ and ] turn a sprinkler's arc 15° at a time; it then keeps that arc instead of following the lawn
+    if (s && s.k === 'sprinkler') return mutate((p) => { const h = M.find(p, 'sprinkler', s.id); h.dir = (((h.dir + (deg > 0 ? 15 : -15)) % 360) + 360) % 360; h.fit = false; });
     if (!s || s.k !== 'item') return;
     mutate((p) => { const it = M.find(p, 'item', s.id); it.rot = (((it.rot || 0) + deg) % 360 + 360) % 360; });
   }
@@ -347,6 +364,8 @@ window.FP = window.FP || {};
       else if (s.k === 'opening') { const v = M.wallVec(M.find(p, 'wall', e.wall)); e.pos += dx * v.ux + dy * v.uy; M.clampOpening(p, e); }
       else if (s.k === 'gate') { const fe = M.find(p, 'fence', e.fence); if (fe) { const v = M.wallVec(fe); e.pos += dx * v.ux + dy * v.uy; M.clampGate(p, e); } }
       else if (s.k === 'fence') { e.x1 = G.round(e.x1 + dx); e.y1 = G.round(e.y1 + dy); e.x2 = G.round(e.x2 + dx); e.y2 = G.round(e.y2 + dy); }
+      else if (s.k === 'zone') e.valve = { x: G.round(e.valve.x + dx), y: G.round(e.valve.y + dy) };
+      else if (s.k === 'sprinkler') { e.x = G.round(e.x + dx); e.y = G.round(e.y + dy); FP.irrigation.refit(p, [e]); }
       else if (s.k === 'wall') {
         const vertical = Math.abs(e.x1 - e.x2) < 1e-6, horizontal = Math.abs(e.y1 - e.y2) < 1e-6;
         if (vertical || horizontal) {
@@ -493,6 +512,12 @@ window.FP = window.FP || {};
     toast('Saved ' + p.split(/[\\/]/).pop());
   }
 
+  // With the Irrigation tool on, exports show the irrigation plan over the faded design.
+  function exportIrrigation() {
+    const o = state.opts.irr;
+    if (state.tool === 'irrigation') return { active: false, fade: o.fade, coverage: o.coverage, dry: o.dry };
+    return state.layers.irrigation.visible ? { active: false, fade: 1, coverage: o.coverage } : null;
+  }
   async function exportPng() {
     if (state.mode === '3d') {
       const shot = FP.view3d.screenshot();
@@ -500,7 +525,7 @@ window.FP = window.FP || {};
       else download(state.project.name + ' 3D.png', await (await fetch(shot)).blob());
       return;
     }
-    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, pxPerM: 80 });
+    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, pxPerM: 80, irrigation: exportIrrigation() });
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     try {
       const img = new Image();
@@ -522,7 +547,7 @@ window.FP = window.FP || {};
     }
   }
   async function exportSvg() {
-    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims });
+    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, irrigation: exportIrrigation() });
     if (api) { const p = await api.exportSvg(svg, state.project.name + ' render'); if (p) toast('Exported ' + p.split(/[\\/]/).pop()); }
     else download(state.project.name + ' render.svg', new Blob([svg], { type: 'image/svg+xml' }));
   }
@@ -583,7 +608,7 @@ window.FP = window.FP || {};
     }
   }
 
-  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', l: 'laser', z: 'zone', m: 'measure' };
+  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', i: 'irrigation', l: 'laser', z: 'zone', m: 'measure' };
   function onKey(e) {
     if (e.key === 'Shift') FP.editor.setModifier('shift', true);
     if (e.key === 'Alt') FP.editor.setModifier('alt', true);
@@ -701,7 +726,7 @@ window.FP = window.FP || {};
   FP.app = {
     state, shownProject, refresh, mutate, beginChange, endChange, select, setTool, setMode, setWheel, setSnap,
     selectMany, curRefs, isGroupSel, groupSelection, ungroupSelection,
-    duplicate, rotateSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
+    duplicate, rotateSelection, deleteSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
     listDesigns: () => lib.list(), loadDesignProject: async (id) => { const d = await lib.load(id); return d && d.project ? M.normalize(JSON.parse(JSON.stringify(d.project))) : null; }, openDesign, deleteDesign, goHome, walkThrough, flushSave,
     hasOpenDesign: () => !state.placeholder
   };
