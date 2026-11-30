@@ -243,7 +243,8 @@ window.FP = window.FP || {};
     const hint = (t) => el('span', { class: 'hint' }, t);
     if (V.isWalking()) {
       bar.append(el('span', { class: 'title' }, 'Walking'),
-        hint(V.isLocked() ? 'WASD · mouse · Shift run · F full screen · Esc' : 'Click to look · Esc to stop'),
+        hint(V.isLocked() ? 'WASD · mouse · Shift run · F full screen · Esc' + (A().shownProject().zones.length ? ' · R sprinklers · N next zone' : '') : 'Click to look · Esc to stop'),
+        ...(FP.irrigation3d.control() || []),
         el('select', { 'aria-label': 'Lens', title: 'Wide shows more of the room without stretched edges', onchange: (e) => { V.setLens(e.target.value); updateTool(); e.target.blur(); } },
           opt([['wide', 'Wide lens'], ['normal', 'Normal lens']], V.lens())),
         fovControl(),
@@ -260,6 +261,7 @@ window.FP = window.FP || {};
       timeControl(),
       detailControl(),
       lbl(el('input', { type: 'checkbox', checked: V.roofShown(), onchange: (e) => V.setRoof(e.target.checked) }), 'Roof'),
+      ...(FP.irrigation3d.control() || []),
       el('button', { class: 'btn', onclick: () => { A().select(null); showTab('inspector'); update(true); requestAnimationFrame(() => { const s = document.getElementById('styleSection'); if (s) s.scrollIntoView({ block: 'start' }); }); } }, 'Style & roof'),
       hint('Drag to orbit · right-drag to pan · scroll to zoom · drag furniture, doors and windows'));
   }

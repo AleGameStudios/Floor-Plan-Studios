@@ -1221,6 +1221,8 @@ window.FP = window.FP || {};
       for (const it of p.items) if (isSite(it)) root.add(buildItem(it));
       for (const fe of p.fences || []) root.add(buildFence(p, fe));
       for (const gt of p.gates || []) { const gg = buildGate(p, gt); if (gg) root.add(gg); }
+      // sprinkler heads, valve boxes and drip tubing; water when a zone runs (irrigation3d.js)
+      if (FP.irrigation3d) root.add(FP.irrigation3d.build(p, T, { quality }));
     }
     if (L.house.visible) {
       for (const r of p.rooms) root.add(tag(flat(r.pts, floorMat(r), FLOOR), 'room', r.id));
@@ -1524,6 +1526,7 @@ window.FP = window.FP || {};
 
   function onDown(e) {
     if (walk.on) { if (!walk.locked) requestLock(); return; }
+    glide = null;
     renderer.domElement.setPointerCapture(e.pointerId);
     const st = S();
     const pan = e.button === 2 || e.button === 1 || e.shiftKey;
@@ -1626,6 +1629,7 @@ window.FP = window.FP || {};
   function onWheel(e) {
     e.preventDefault();
     if (walk.on) return;
+    glide = null;
     orbit.dist = Math.max(3, Math.min(180, orbit.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
     applyOrbit();
   }
@@ -1649,6 +1653,7 @@ window.FP = window.FP || {};
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (down && e.code === 'Escape' && !walk.locked) { exitWalk(); return; }
     if (down && e.code === 'KeyF' && !e.repeat) { toggleFullscreen(); e.preventDefault(); return; }
+    if (down && !e.repeat && FP.irrigation3d && FP.irrigation3d.key(e.code)) { e.preventDefault(); return; }
     walk.keys[e.code] = down;
     if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) e.preventDefault();
   }
@@ -1722,12 +1727,22 @@ window.FP = window.FP || {};
     if (walk.on) post.render(scene, camera, { hfov: fovNow(), shift: walk.shift, panini: lens === 'wide' ? PANINI : 0, pass: quality > 0 });
     else post.render(scene, camera, { hfov: (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) * 180) / Math.PI, shift: 0, panini: 0, pass: quality > 0 });
   }
+  // Orbit camera gliding to a spot (the irrigation zone that is running); any drag or scroll cancels it.
+  let glide = null;
+  function focus(x, z, dist) { if (!camera || walk.on) return; glide = { x, z, d: dist }; }
   function loop(t) {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.05, (t - (last || t)) / 1000);
     last = t;
     if (walk.on) stepWalk(dt);
-    if (dirty || walk.on) { draw(); dirty = false; }
+    if (glide && !walk.on && !gesture) {
+      const k = 1 - Math.exp(-dt * 2.5);
+      orbit.tx += (glide.x - orbit.tx) * k; orbit.tz += (glide.z - orbit.tz) * k; orbit.dist += (glide.d - orbit.dist) * k;
+      if (Math.abs(glide.x - orbit.tx) + Math.abs(glide.z - orbit.tz) + Math.abs(glide.d - orbit.dist) < 0.02) glide = null;
+      applyOrbit();
+    }
+    const water = FP.irrigation3d ? FP.irrigation3d.tick(dt, walk.on) : false;
+    if (dirty || walk.on || water) { draw(); dirty = false; }
   }
 
   function show() {
@@ -1743,6 +1758,8 @@ window.FP = window.FP || {};
   }
   function hide() {
     active = false;
+    glide = null;
+    if (FP.irrigation3d) FP.irrigation3d.stop();
     if (walk.on) exitWalk();
     if (host) host.hidden = true;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -1805,7 +1822,7 @@ window.FP = window.FP || {};
     feel: () => feel, setFeel(v) { feel = Math.max(1, Math.min(1.5, Math.round(v * 20) / 20)); save('fp.feel', feel); dirty = true; },
     straight: () => straight, setStraight(v) { straight = !!v; save('fp.straight', straight ? 1 : 0); dirty = true; },
     time: () => hour, setTime(h) { hour = Math.max(6, Math.min(19, h)); save('fp.time', hour); if (scene && root) placeSun(A().shownProject()); },
-    toggleFullscreen,
+    toggleFullscreen, focus,
     // Stand at plan point (x, y) facing yaw degrees (0 = north, 90 = west), looking pitch degrees up; starts walking if needed.
     walkTo(x, y, yawDeg, pitchDeg) { if (!walk.on) startWalk(); walk.x = x; walk.z = y; walk.yaw = ((yawDeg || 0) * Math.PI) / 180; walk.pitch = ((pitchDeg || 0) * Math.PI) / 180; dirty = true; },
     isActive: () => active, isWalking: () => walk.on, isLocked: () => walk.locked, roofShown: () => showRoof

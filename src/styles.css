@@ -426,3 +426,13 @@ body.no-electron .home-bar { padding-left: 20px; }
 .checks { margin: 0; padding-left: 18px; color: var(--warn); font-size: 12px; line-height: 1.5; }
 .checks li + li { margin-top: 4px; }
 .note.ok { color: var(--accent); }
+/* what the sprinklers are doing in 3D */
+.irr-hud {
+  position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 24px);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+  padding: 8px 12px; color: var(--muted); font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap;
+}
+.irr-hud > div { display: flex; align-items: center; gap: 8px; }
+.irr-hud b { color: var(--text); }
+.irr-hud .s { font-size: 12px; margin-top: 3px; }
+body.walking .irr-hud { background: color-mix(in srgb, var(--panel) 85%, transparent); backdrop-filter: blur(10px); }

@@ -142,8 +142,11 @@ window.FP = window.FP || {};
     const wrap = el('div');
     const drip = p.drips.reduce((a, d) => a + IR().polyLen(d.pts, d.closed), 0);
     wrap.append(head('well', 'Irrigation', p.zones.length ? plural(p.zones.length, 'zone') + ' · ' + plural(p.sprinklers.length, 'sprinkler') + (drip ? ' · ' + drip.toFixed(0) + ' m drip' : '') : 'No zones yet'));
+    const runnable = p.sprinklers.some((h) => h.zone) || p.drips.some((d) => d.zone);
     wrap.append(el('div', { class: 'actions', style: 'margin:0 0 16px' },
-      el('button', { class: 'accent-btn', onclick: openDesign }, el('span', { class: 'i', html: I.sparkle }), 'Design with Claude')));
+      el('button', { class: 'accent-btn', onclick: openDesign }, el('span', { class: 'i', html: I.sparkle }), 'Design with Claude'),
+      runnable ? btn('Watch it run in 3D', () => FP.irrigation3d.watch({}), '', 'drop') : null,
+      runnable ? btn('Walk through it', () => FP.irrigation3d.watch({ walk: true }), '', 'walk') : null));
 
     wrap.append(el('div', { class: 'sec-title' }, 'Water source'));
     if (w) wrap.append(wellFields(w));
@@ -266,6 +269,8 @@ window.FP = window.FP || {};
     if (info.mixed) wrap.append(el('p', { class: 'note', style: 'color:var(--warn);margin:8px 0 0' }, 'This zone mixes sprinklers that water at different rates. Move some to their own zone.'));
     wrap.append(el('div', { class: 'actions' },
       btn('Place parts in this zone', () => { o.zone = z.id; FP.editor.setPart(z.kind === 'drip' ? 'drip' : z.kind); }, '', z.kind === 'drip' ? 'drip' : 'sprinkler'),
+      info.heads.length + info.drips.length ? btn('Run in 3D', () => FP.irrigation3d.watch({ zone: z.id }), '', 'drop') : null,
+      info.heads.length + info.drips.length ? btn('Walk in this zone', () => FP.irrigation3d.watch({ zone: z.id, walk: true }), '', 'walk') : null,
       info.heads.length + info.drips.length > 1 ? btn('Select its parts', () => A().selectMany(info.heads.map((h) => ({ k: 'sprinkler', id: h.id })).concat(info.drips.map((d) => ({ k: 'drip', id: d.id })))), '', 'group') : null,
       btn('Delete zone', () => {
         const n = info.heads.length + info.drips.length;
