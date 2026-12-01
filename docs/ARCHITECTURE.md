@@ -38,6 +38,7 @@ flowchart LR
 - **Openings** (doors, windows) sit on a wall at a position along it, with width, height and sill height.
 - **Rooms** are polygons (arrays of `{x, y}` on wall centre lines). Their clear size insets each edge by half its wall (`clearArea`).
 - **Items** (furniture) and **plants** have a position, size and rotation. **Areas** are ground surfaces.
+- **Irrigation:** the water well is an item (`kind: 'well'`) with `flow` (L/min) and `pressure` (bar). **Zones** have one valve each (`valve: {x, y}`), a kind (spray, rotor, drip) and a run time. **Sprinklers** (`x, y, r, arc, dir`, arc clockwise from east) and **drips** (polylines) belong to a zone. Pipes are not stored.
 - `addWall` merges collinear stretches; `shiftLine` moves a whole straight run of wall; `classifyWall` tests points 0.3 m on each side to tell exterior from interior walls.
 - `normalize()` repairs and migrates every loaded project, so older files open in newer versions.
 
@@ -64,7 +65,17 @@ Small, pure functions in metres:
 
 Snapping order in the editor: a corner within 10 px, then the nearest wall, then the grid. Alt turns snapping off; Shift frees the orthogonal lock.
 
-## 5. 3D view (`src/view3d.js`, `src/post3d.js`, `src/furniture3d.js`)
+## 5. Irrigation (`src/irrigation.js`, `src/irrigation-panel.js`)
+
+- **Site map:** the lot as a grid (0.5 m cells on most lots) of lawn, bed, hedge, paving, building and water, from rooms, walls, site items and surfaces. Undrawn ground is lawn; soccer fields are turf.
+- **Arcs:** a sprinkler with `fit` on gets the longest run of directions whose throw lands on planting, so it never waters walls, paving, the pool or the neighbours.
+- **Pipes** are routed whenever the design changes and cached per zone: a grid Steiner tree (Dijkstra from the pipe laid so far to the nearest unreached target, with a cost for turns, paving and, as a last resort, buildings and pools). The main line runs from the well to the valves; each zone runs from its valve to its heads and drip lines.
+- **Checks:** zone flow against 85% of the well's flow, mixed head types, pipes under buildings, pressure, coverage. Zones the well cannot supply can be split (k-means with a capacity balance).
+- **While the Irrigation tool is on** the plan is washed out with a translucent layer, only irrigation parts and the well can be picked, and the irrigation layer is drawn on top. Export includes it.
+- **In 3D** (`src/irrigation3d.js`), `view3d.js` adds the heads, valve lids and drip tubing to the scene and calls `tick()` every frame. A running zone pops its heads up and throws water: a translucent sheet along each head's trajectory envelope (a fan for sprays, a sweeping jet for rotors) plus ballistic droplets aimed to land within the throw, and wet-ground overlays whose darkness builds while the zone runs and fades slowly after. Every zone in turn runs 12 s each; the orbit camera glides to the running zone.
+- **Design with Claude** sends an ASCII map of the plot plus the buildings, pools, paving, hedges, beds and plants; Claude returns zones, valves, heads and drip lines. `irrigationProposal()` moves heads onto the lawn or drops them, fits arcs, gives each zone a valve and colour, and splits overloaded zones before the preview.
+
+## 6. 3D view (`src/view3d.js`, `src/post3d.js`, `src/furniture3d.js`)
 
 - The scene is built from the same project data; nothing 3D is saved.
 - Most edits rebuild the scene. Sliding an opening and dragging furniture only move that object. Materials and textures are cached until the detail level changes.
@@ -79,7 +90,7 @@ Snapping order in the editor: a corner within 10 px, then the nearest wall, then
 - Collision: a step is blocked if it comes closer to a wall than half its thickness plus the body radius. X and Z are tried separately, so you slide along walls.
 - Doorways are walkable when the sill is below 0.3 m and the opening is taller than 1.8 m.
 
-## 6. Claude bridge (`main.js` + `src/claude.js`)
+## 7. Claude bridge (`main.js` + `src/claude.js`)
 
 ```
 claude -p --output-format json --tools '' --no-session-persistence --strict-mcp-config \
@@ -101,7 +112,7 @@ claude -p --output-format json --tools '' --no-session-persistence --strict-mcp-
 - Furniture is clamped inside its room with an 8 cm margin, sized 0.15–8 m, rotation snapped to 90°.
 - The result goes through `normalize()`, is diffed by id against the current design and shown as Current / Suggestion. Apply is a single undo step.
 
-## 7. Known gaps
+## 8. Known gaps
 
 - No automated tests, linting or CI.
 - `file:save` accepts a path from the page, and `settings:set` accepts any key; both should be validated in the main process.

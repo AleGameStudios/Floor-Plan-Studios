@@ -1,4 +1,5 @@
-// Home screen: start a new design three ways, or reopen one of your saved designs.
+// Home screen: start a new design three ways, or reopen one of your saved designs. With sign-in set up, it also
+// shows whose designs these are (Guest on this computer, or a Google account) and copies Guest designs across.
 window.FP = window.FP || {};
 
 (function () {
@@ -34,25 +35,61 @@ window.FP = window.FP || {};
     { mode: 'image', icon: 'image', title: 'From a floor-plan image', text: 'Drop a drawing, photo or screenshot of a plan. Claude rebuilds it to scale.' }
   ];
 
+  let signing = false, syncEl = null, shown = 0;
   async function show() {
-    const root = $('home');
+    const root = $('home'), n = ++shown;
     root.hidden = false;
-    render(root, null);
-    let list = [];
+    render(root, null, null);
+    let list = [], guest = null;
     try { list = await A().listDesigns(); } catch (e) { list = []; }
-    if (!root.hidden) render(root, list || []);
+    if (A().state.account && A().profiles.available()) { try { guest = await A().profiles.guestDesigns(); } catch (e) { guest = null; } }
+    if (!root.hidden && n === shown) render(root, list || [], guest);
   }
   function hide() { $('home').hidden = true; }
   const isOpen = () => !$('home').hidden;
 
-  function render(root, list) {
+  /* ---------- profile ---------- */
+  function syncText() {
+    const st = A().state.profiles.sync || {};
+    if (st.error) return st.error;
+    if (st.pending) return st.pending === 1 ? 'Uploading 1 change…' : 'Uploading ' + st.pending + ' changes…';
+    return 'Everything is uploaded.';
+  }
+  function syncChanged() {
+    if (!syncEl) return;
+    const st = A().state.profiles.sync || {};
+    syncEl.textContent = syncText();
+    syncEl.classList.toggle('warn', !!st.error);
+  }
+  async function signIn() {
+    signing = true;
+    render($('home'), lastList, lastGuest);
+    try { await A().profiles.signIn(); } finally { signing = false; if (isOpen()) show(); }
+  }
+  function account() {
+    const P = A().profiles, acc = A().state.account;
+    if (!P.available()) return null;
+    if (signing) return h('div', { class: 'account' }, h('span', { class: 'spinner' }), h('span', { class: 'account-wait' }, 'Finish signing in with Google in your browser'), h('button', { class: 'ghost-btn', onclick: () => P.cancel() }, 'Cancel'));
+    if (!acc) return h('button', { class: 'ghost-btn google-btn', onclick: signIn }, h('span', { class: 'google-g' }, 'G'), 'Sign in with Google');
+    const who = acc.name || acc.email || 'Signed in';
+    return h('div', { class: 'account' },
+      h('span', { class: 'avatar', 'aria-hidden': 'true' }, (who.trim()[0] || '?').toUpperCase()),
+      h('span', { class: 'account-who' }, h('b', {}, who), acc.name && acc.email ? h('small', {}, acc.email) : null),
+      h('button', { class: 'ghost-btn', onclick: async () => { await P.signOut(); A().toast('Signed out. These are the designs saved on this computer as Guest.'); } }, 'Sign out'));
+  }
+
+  let lastList = null, lastGuest = null;
+  function render(root, list, guest) {
+    lastList = list; lastGuest = guest;
     root.innerHTML = '';
-    const open = A().hasOpenDesign();
+    syncEl = null;
+    const open = A().hasOpenDesign(), acc = A().state.account, P = A().profiles;
     root.append(h('div', { class: 'home-bar' },
       h('span', { class: 'home-logo', html: I.house }),
       h('span', { class: 'home-title' }, 'Floorplan Studio'),
       h('span', { class: 'grow' }),
-      open ? h('button', { class: 'ghost-btn', onclick: hide }, h('span', { class: 'i', html: I.arrowLeft }), 'Back to ' + A().state.project.name) : null));
+      open ? h('button', { class: 'ghost-btn', onclick: hide }, h('span', { class: 'i', html: I.arrowLeft }), 'Back to ' + A().state.project.name) : null,
+      account()));
 
     const body = h('div', { class: 'home-body' });
     body.append(h('h1', {}, 'Start a new design'));
@@ -67,11 +104,42 @@ window.FP = window.FP || {};
       h('span', { class: 'grow' }),
       h('button', { class: 'btn', onclick: () => A().openFile() }, h('span', { class: 'i', html: I.folder }), 'Open file…'),
       h('button', { class: 'btn', onclick: () => A().loadSample() }, h('span', { class: 'i', html: I.house }), 'Sample house')));
+    if (acc) {
+      syncEl = h('span', { class: 'sync-note' });
+      body.append(h('p', { class: 'note profile-note' }, 'Saved to your account' + (acc.email ? ' (' + acc.email + ')' : '') + ', with a copy on this computer. ', syncEl));
+      syncChanged();
+    } else if (P.available()) {
+      body.append(h('p', { class: 'note profile-note' }, 'Saved on this computer as Guest. Sign in with Google to keep your designs in your own account.'));
+    }
 
     if (!list) body.append(h('p', { class: 'note' }, 'Loading your designs…'));
     else if (!list.length) body.append(h('div', { class: 'empty-designs' }, h('div', { class: 'empty-title' }, 'No designs yet'), h('div', { class: 'note' }, 'Start one above, or open the sample house to look around. Every design saves itself as you work.')));
     else body.append(h('div', { class: 'designs' }, list.map(card)));
+    if (acc && guest && guest.length) {
+      const copy = async (ids) => {
+        const n = await P.copyFromGuest(ids);
+        A().toast(n === 1 ? 'Copied to your account.' : n + ' designs copied to your account.');
+        show();
+      };
+      body.append(h('div', { class: 'home-row guest-row' },
+        h('h2', {}, 'On this computer as Guest'),
+        h('span', { class: 'count' }, String(guest.length)),
+        h('span', { class: 'grow' }),
+        guest.length > 1 ? h('button', { class: 'btn', onclick: () => copy(guest.map((m) => m.id)) }, 'Copy all to my account') : null));
+      body.append(h('p', { class: 'note profile-note' }, 'Designs made before you signed in. Copy one into your account to keep working on it there; the Guest version stays as it is.'));
+      body.append(h('div', { class: 'designs guest' }, guest.map((m) => guestCard(m, copy))));
+    }
     root.append(body);
+  }
+
+  // A Guest design seen while signed in: it can only be copied into the account (opening it would edit Guest).
+  function guestCard(m, copy) {
+    const area = (m.indoor || 0).toFixed(1) + ' m² indoor';
+    return h('div', { class: 'design' },
+      h('div', { class: 'thumb' }, m.thumb ? h('img', { src: m.thumb, alt: '' }) : h('span', { class: 'thumb-empty', html: I.house })),
+      h('div', { class: 'design-name' }, m.name || 'Untitled'),
+      h('div', { class: 'design-meta' }, area + ' · ' + ago(m.updatedAt)),
+      h('button', { class: 'btn small copy-btn', onclick: () => copy([m.id]) }, 'Copy to my account'));
   }
 
   function card(m) {
@@ -100,5 +168,5 @@ window.FP = window.FP || {};
       h('div', { class: 'design-meta' }, ago(m.updatedAt)));
   }
 
-  FP.home = { show, hide, isOpen };
+  FP.home = { show, hide, isOpen, syncChanged };
 })();

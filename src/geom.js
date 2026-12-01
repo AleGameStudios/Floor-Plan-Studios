@@ -129,6 +129,79 @@ FP.geom = {
     return { w: w * c + h * s, h: w * s + h * c };
   },
 
+  // The part of a convex polygon where a·x + b·y + c <= 0 (Sutherland–Hodgman against one line).
+  clipHalf(pts, a, b, c) {
+    const out = [], e = 1e-9;
+    for (let i = 0, n = pts.length; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      const fp = a * p.x + b * p.y + c, fq = a * q.x + b * q.y + c;
+      if (fp <= e) out.push(p);
+      if ((fp < -e && fq > e) || (fp > e && fq < -e)) {
+        const t = fp / (fp - fq);
+        out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      }
+    }
+    return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return out.length < 2 || Math.hypot(q.x - p.x, q.y - p.y) > 1e-7; });
+  },
+  // A convex polygon cut to the axis-aligned rectangle t = { x0, y0, x1, y1 }.
+  clipRect(pts, t) {
+    const G = FP.geom;
+    let p = G.clipHalf(pts, -1, 0, t.x0);
+    if (p.length >= 3) p = G.clipHalf(p, 1, 0, -t.x1);
+    if (p.length >= 3) p = G.clipHalf(p, 0, -1, t.y0);
+    if (p.length >= 3) p = G.clipHalf(p, 0, 1, -t.y1);
+    return p.length >= 3 ? p : [];
+  },
+  // The part of segment ab inside a convex polygon (edges included) as [a', b'], or null.
+  clipSeg(a, b, poly) {
+    let s = 0;
+    for (let i = 0, n = poly.length; i < n; i++) { const p = poly[i], q = poly[(i + 1) % n]; s += p.x * q.y - q.x * p.y; }
+    const o = s >= 0 ? 1 : -1, e = 1e-9;
+    let t0 = 0, t1 = 1;
+    for (let i = 0, n = poly.length; i < n; i++) {
+      const p = poly[i], q = poly[(i + 1) % n], ex = q.x - p.x, ey = q.y - p.y;
+      const fa = o * (ex * (a.y - p.y) - ey * (a.x - p.x)), fb = o * (ex * (b.y - p.y) - ey * (b.x - p.x));
+      if (fa < -e && fb < -e) return null;
+      if (fa < -e) t0 = Math.max(t0, fa / (fa - fb));
+      else if (fb < -e) t1 = Math.min(t1, fa / (fa - fb));
+    }
+    if (t1 - t0 < 1e-9) return null;
+    const at = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    return [at(t0), at(t1)];
+  },
+  // A union of axis-aligned rectangles [{ x0, y0, x1, y1 }]: row strips that tile it, and its outer edges as
+  // [{ a, b, nx, ny }] with n pointing out, collinear pieces joined. fill(i, j, cell, on) may cover a gap cell too.
+  rectUnion(rects, inside, fill) {
+    const r6 = (v) => Math.round(v * 1e6) / 1e6, uniq = (vs) => [...new Set(vs.map(r6))].sort((a, b) => a - b);
+    const xs = uniq(rects.flatMap((r) => [r.x0, r.x1])), ys = uniq(rects.flatMap((r) => [r.y0, r.y1]));
+    const nx = xs.length - 1, ny = ys.length - 1, cov = [];
+    const isIn = inside || ((x, y) => rects.some((r) => x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1));
+    for (let i = 0; i < nx; i++) { cov.push([]); for (let j = 0; j < ny; j++) cov[i].push(isIn((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)); }
+    const on = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny && cov[i][j];
+    if (fill) for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (!cov[i][j] && fill(xs[i + 1] - xs[i], ys[j + 1] - ys[j], on, i, j)) cov[i][j] = true;
+    const tiles = [], segs = new Map();
+    const add = (key, lo, hi) => { if (!segs.has(key)) segs.set(key, []); segs.get(key).push([lo, hi]); };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (!on(i, j)) continue;
+      if (!on(i - 1, j)) { let k = i; while (on(k + 1, j)) k++; tiles.push({ x0: xs[i], y0: ys[j], x1: xs[k + 1], y1: ys[j + 1] }); }
+      if (!on(i, j - 1)) add('n|' + ys[j], xs[i], xs[i + 1]);
+      if (!on(i, j + 1)) add('s|' + ys[j + 1], xs[i], xs[i + 1]);
+      if (!on(i - 1, j)) add('w|' + xs[i], ys[j], ys[j + 1]);
+      if (!on(i + 1, j)) add('e|' + xs[i + 1], ys[j], ys[j + 1]);
+    }
+    const edges = [];
+    for (const [key, list] of segs) {
+      const [d, c] = key.split('|'), v = +c, merged = [];
+      list.sort((a, b) => a[0] - b[0]);
+      for (const s of list) { const m = merged[merged.length - 1]; if (m && s[0] <= m[1] + 1e-9) m[1] = Math.max(m[1], s[1]); else merged.push(s.slice()); }
+      for (const [lo, hi] of merged) {
+        if (d === 'n' || d === 's') edges.push({ a: { x: lo, y: v }, b: { x: hi, y: v }, nx: 0, ny: d === 'n' ? -1 : 1 });
+        else edges.push({ a: { x: v, y: lo }, b: { x: v, y: hi }, nx: d === 'w' ? -1 : 1, ny: 0 });
+      }
+    }
+    return { tiles, edges };
+  },
+
   // Remove interval [a, b] from a sorted list of intervals.
   subtract(intervals, a, b) {
     const out = [];

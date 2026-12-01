@@ -249,6 +249,9 @@ FP.catalog = {
     'bbq': { label: 'Barbecue', w: 1.2, h: 0.6, group: 'Outdoor' },
     'bench': { label: 'Bench', w: 1.5, h: 0.5, group: 'Outdoor' },
     'planter': { label: 'Planter', w: 0.6, h: 0.6, group: 'Outdoor' },
+    // split air conditioning. lift: the item can be raised off the ground (inspector field, in metres to the bottom of
+    // it): the indoor unit hangs high on a wall, the outdoor unit stands on the ground or hangs on a wall bracket
+    'ac-indoor': { label: 'Air conditioner, indoor unit', w: 0.9, h: 0.22, group: 'Air conditioning', lift: { label: 'Mounting height', def: 1.75, max: 2.4, note: 'Height of the bottom of the unit above the floor. Keep its back against the wall.' } },
 
     // Pools, quinchos and sports fields: sized freely with Width and Depth, and kept in the Landscape layer.
     'pool': { label: 'Swimming pool', w: 4, h: 8, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
@@ -260,7 +263,27 @@ FP.catalog = {
     'parrilla': { label: 'Parrilla (built-in grill)', w: 1.6, h: 0.8, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
     'soccer': { label: 'Soccer field', w: 40, h: 22, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
     'basketball': { label: 'Basketball court', w: 28, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
-    'basketball-half': { label: 'Half basketball court', w: 14, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true }
+    'basketball-half': { label: 'Half basketball court', w: 14, h: 15, group: 'Pools, quinchos & sports', layer: 'landscape', big: true },
+
+    // The water well (bore and pump) the irrigation system draws from. Also placed with the Irrigation tool.
+    'ac-outdoor': { label: 'Air conditioner, outdoor unit', w: 0.85, h: 0.35, group: 'Air conditioning', layer: 'landscape', lift: { label: 'Height above ground', def: 0, max: 4, note: '0 stands it on the ground. Raise it to hang it on a wall bracket (it appears under the unit): keep its back against the wall.' } },
+    'well': { label: 'Water well', w: 1.2, h: 1.2, group: 'Water & irrigation', layer: 'landscape', big: true }
+  },
+
+  // Irrigation parts. pr is the precipitation rate in mm/h at head-to-head spacing; a head's flow in L/min is
+  // pr × radius² × (arc / 360) / 60. Drip line gives lph litres per hour per metre.
+  irrigation: {
+    heads: {
+      spray: { label: 'Pop-up spray', rMin: 1.5, rMax: 5.5, r: 4, pr: 40, minutes: 10, hint: 'Small, narrow or curved lawns · 1.5 to 5.5 m throw' },
+      rotor: { label: 'Rotor', rMin: 5, rMax: 15, r: 9, pr: 13, minutes: 30, hint: 'Large open lawns · 5 to 15 m throw' }
+    },
+    drip: { label: 'Drip line', lph: 6, minutes: 45, hint: 'Hedges, beds and trees · 16 mm line, 2 L/h emitters every 33 cm' },
+    zoneKinds: { spray: { label: 'Spray' }, rotor: { label: 'Rotor' }, drip: { label: 'Drip' } },
+    // Zone colours: strong enough to read over the faded plan in both themes.
+    zoneColors: ['#1e88e5', '#e53935', '#8e24aa', '#fb8c00', '#00897b', '#d81b60', '#3949ab', '#7cb342', '#6d4c41', '#00acc1', '#c0ca33', '#5e35b1'],
+    well: { flow: 50, pressure: 3 },
+    // Share of the well's flow one zone may use.
+    use: 0.85
   },
 
   // h = opening height, sill = height of its bottom edge above the floor

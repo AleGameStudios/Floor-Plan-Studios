@@ -806,7 +806,9 @@ window.FP = window.FP || {};
     const push = (P, Q, R) => { for (const X of [P, Q, R]) { pos.push(X.x, X.y, X.z); uv.push(X.dot(t), X.dot(bt)); } };
     for (let i = 0; i + 2 < tris.length; i += 3) {
       A1.fromArray(tris[i]); B1.fromArray(tris[i + 1]); C1.fromArray(tris[i + 2]);
-      n.subVectors(B1, A1).cross(new T.Vector3().subVectors(C1, A1)).normalize();
+      n.subVectors(B1, A1).cross(new T.Vector3().subVectors(C1, A1));
+      if (n.lengthSq() < 1e-12) continue; // degenerate sliver
+      n.normalize();
       if (n.y < -0.01) { n.negate(); const tmp = B1.clone(); B1.copy(C1); C1.copy(tmp); }
       t.crossVectors(up, n);
       if (t.lengthSq() < 1e-6) t.set(1, 0, 0); else t.normalize();
@@ -825,22 +827,29 @@ window.FP = window.FP || {};
     const R = p.settings.roof, st = p.settings.style, g = new T.Group();
     const top = finish('r-' + (C.roofMaterials[R.material] ? R.material : 'membrane'), R.color), ext = extMat(st);
     const rooms = p.rooms.filter(indoor);
+    // galleries, porches and carports set to sit under the house roof instead of a flat roof of their own
+    const under = p.rooms.filter((r) => r.use === 'covered' && M.underRoof(r));
+    const plans = [];
     if (R.type === 'flat' || R.type === 'parapet') {
-      for (const r of rooms) g.add(slab(r.pts, [top, ext], H, R.slab));
+      for (const r of rooms.concat(under)) g.add(slab(r.pts, [top, ext], H, R.slab));
       // outside walls rise past the slab edge; a parapet rises further and gets a coping
       const up = R.slab + (R.type === 'parapet' ? M.PARAPET : 0.02);
       for (const w of p.walls) {
         const v = M.wallVec(w), half = w.t / 2;
         for (const run of wallRuns(p, w, v)) {
-          if (indoor(run.plus) === indoor(run.minus)) continue;
+          if (M.underRoof(run.plus) === M.underRoof(run.minus)) continue;
           const a = run.a < 1e-6 ? -half : run.a, b = run.b > v.L - 1e-6 ? v.L + half : run.b;
           g.add(along(v, a, b, H, H + up, w.t, [ext, ext, ext, ext, ext, ext]));
           if (R.type === 'parapet' && quality) g.add(along(v, a - 0.02, b + 0.02, H + up, H + up + 0.04, w.t + 0.05, mat('#d6d2ca', { roughness: 0.7 })));
         }
       }
     } else {
-      // one roof per building, each shaped by its own footprint
-      for (const bld of M.roofGroups(p)) g.add(pitched(bld.bounds, H, R, top, ext, st));
+      // one roof per building, each shaped by its own footprint and ridge settings
+      for (const bld of M.roofGroups(p)) {
+        const plan = M.roofPlan(p, bld);
+        plans.push({ plan, rooms: bld.rooms });
+        g.add(pitched(p, plan, H, top, ext, st));
+      }
     }
     // ceilings, painted and lit by downlights
     const ceil = mat(st.ceiling, { roughness: 0.95, side: T.BackSide });
@@ -855,16 +864,23 @@ window.FP = window.FP || {};
         g.add(Cyl(x, y, 0.06, H - 0.008, H - 0.002, ring, 18), Cyl(x, y, 0.045, H - 0.01, H - 0.004, lamp, 18));
       }
     }
-    // covered areas: slab, ceiling and columns where they stand free of the house
+    // covered areas: their own slab and ceiling, or the house roof above; columns where they stand free of the house
     const nearWall = (q) => p.walls.some((w) => G.project(q, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }).d < w.t / 2 + 0.12);
     for (const r of p.rooms) {
       if (r.use !== 'covered') continue;
+      if (M.underRoof(r)) {
+        const pr = plans.find((q) => q.rooms.includes(r));
+        if (!pr) g.add(flat(r.pts, ceil, H - 0.002)); // flat house roof: the slab's underside is a ceiling
+        porchFrame(g, p, r, H, st, nearWall, pr && pr.plan);
+        continue;
+      }
       g.add(slab(r.pts, [mat(st.ceiling, { roughness: 0.9 }), mat(st.trim, { roughness: 0.6 })], H - 0.18, 0.18));
       for (const q of r.pts) if (!nearWall(q)) g.add(tag(column(q.x, q.y, H - 0.18, st), 'room', r.id));
     }
     return shadows(g);
   }
 
+  const columnMat = (st) => (st.columns === 'timber' ? KIT.wood('#9b7451') : st.columns === 'round' ? mat('#f4f1ec', { roughness: 0.7 }) : mat(st.trim === '#f8f7f4' ? '#f4f1ec' : st.extColor, { roughness: 0.8 }));
   function column(x, y, top, st) {
     const g = new T.Group(), white = mat('#f4f1ec', { roughness: 0.7 });
     if (st.columns === 'timber') {
@@ -875,63 +891,103 @@ window.FP = window.FP || {};
       g.add(Cyl(0, 0, 0.11, 0, top, white, 20));
       if (quality) g.add(B(-0.16, 0.16, 0, 0.08, -0.16, 0.16, white), B(-0.16, 0.16, top - 0.06, top, -0.16, 0.16, white), Cyl(0, 0, 0.135, top - 0.12, top - 0.06, white, 20));
     } else {
-      g.add(B(-0.1, 0.1, 0, top, -0.1, 0.1, mat(st.trim === '#f8f7f4' ? '#f4f1ec' : st.extColor, { roughness: 0.8 })));
+      g.add(B(-0.1, 0.1, 0, top, -0.1, 0.1, columnMat(st)));
     }
     g.position.set(x, 0, y);
     return g;
   }
 
-  // Pitched roofs cover the bounding box of the indoor rooms. Work in (u = long axis, s = short axis).
-  function pitched(b, H, R, topMat, ext, st) {
-    const o = R.overhang, tan = Math.tan((R.pitch * Math.PI) / 180), alongX = b.w >= b.h;
-    const u0 = (alongX ? b.x : b.y) - o, u1 = (alongX ? b.x + b.w : b.y + b.h) + o;
-    const s0 = alongX ? b.y : b.x, span = alongX ? b.h : b.w, s1 = s0 + span, sc = s0 + span / 2;
-    const P = (u, y, s) => (alongX ? [u, y, s] : [s, y, u]);
-    const roofT = [], wallT = [], eaves = [], rakes = [];
-    const quad = (list, a, bb, c, d) => list.push(a, bb, c, a, c, d);
-    const eave = H - o * tan, top = H + (span / 2) * tan;
-    if (R.type === 'gable' || R.type === 'hip') {
-      const hs = R.type === 'hip' ? Math.min(span / 2 + o, (u1 - u0) / 2) : 0;
-      quad(roofT, P(u0, eave, s0 - o), P(u1, eave, s0 - o), P(u1 - hs, top, sc), P(u0 + hs, top, sc));
-      quad(roofT, P(u0, eave, s1 + o), P(u1, eave, s1 + o), P(u1 - hs, top, sc), P(u0 + hs, top, sc));
-      eaves.push([P(u0, eave, s0 - o), P(u1, eave, s0 - o)], [P(u0, eave, s1 + o), P(u1, eave, s1 + o)]);
-      if (R.type === 'hip') {
-        roofT.push(P(u0, eave, s0 - o), P(u0, eave, s1 + o), P(u0 + hs, top, sc), P(u1, eave, s0 - o), P(u1, eave, s1 + o), P(u1 - hs, top, sc));
-        eaves.push([P(u0, eave, s0 - o), P(u0, eave, s1 + o)], [P(u1, eave, s0 - o), P(u1, eave, s1 + o)]);
-      } else {
-        for (const u of [u0 + o, u1 - o]) wallT.push(P(u, H, s0), P(u, H, s1), P(u, top - 0.02, sc));
-        for (const u of [u0, u1]) rakes.push([P(u, eave, s0 - o), P(u, top, sc)], [P(u, eave, s1 + o), P(u, top, sc)]);
+  // A gallery or porch under the house roof: a beam along each open side carrying the roof edge, on columns at its
+  // free corners and at most 3.6 m apart. plan is its building's pitched roof (null under a flat roof); beams and
+  // columns stop just under the roof where its eave slopes down past the wall-top line.
+  function porchFrame(g, p, r, H, st, nearWall, plan) {
+    const under = (x, y, d) => {
+      if (!plan) return H;
+      let z = 0;
+      for (const [dx, dy] of [[-d, -d], [d, -d], [d, d], [-d, d]]) z = Math.min(z, M.roofZ(plan, x + dx, y + dy));
+      return H + z - 0.01;
+    };
+    const roofedBeyond = (q) => p.rooms.some((o) => o !== r && M.underRoof(o) && G.pointInPoly(q, o.pts));
+    const posts = [], n = r.pts.length, bm = columnMat(st);
+    for (const q of r.pts) if (!nearWall(q)) posts.push(q);
+    for (let i = 0; i < n; i++) {
+      const a = r.pts[i], b = r.pts[(i + 1) % n], L = G.len(a, b);
+      if (L < 0.2) continue;
+      const v = M.wallVec({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const off = (k) => ({ x: mid.x + v.nx * k, y: mid.y + v.ny * k });
+      const out = G.pointInPoly(off(0.2), r.pts) ? off(-0.2) : off(0.2);
+      if (nearWall(mid) || roofedBeyond(out)) continue; // against the house, or open to another roofed room
+      const top = Math.min(under(a.x, a.y, 0.1), under(b.x, b.y, 0.1));
+      g.add(tag(along(v, nearWall(a) ? 0 : -0.08, nearWall(b) ? L : L + 0.08, top - 0.2, top, 0.16, bm), 'room', r.id));
+      const k = Math.ceil(L / 3.6 - 1e-6);
+      for (let j = 1; j < k; j++) posts.push({ x: a.x + ((b.x - a.x) * j) / k, y: a.y + ((b.y - a.y) * j) / k });
+    }
+    for (const q of posts) g.add(tag(column(q.x, q.y, under(q.x, q.y, 0.2), st), 'room', r.id));
+  }
+
+  // One building's pitched roof from its plan (M.roofPlan): the roof faces cut to its outline, vertical infill from
+  // the wall top up to the roof (gable ends, walls that step back under a raised eave, and walls that face a gallery
+  // or a notch under the roof), and in Medium and High fascia boards on every outer edge, with gutters along the eaves.
+  function pitched(p, plan, H, topMat, ext, st) {
+    const b = plan.bounds, roofT = [], wallT = [], eaves = [], rakes = [];
+    const V = (q, z) => [q.x, H + z, q.y];
+    for (const f of M.roofPieces(plan)) for (let i = 1; i + 1 < f.pts.length; i++) roofT.push(V(f.pts[0], f.pts[0].z), V(f.pts[i], f.pts[i].z), V(f.pts[i + 1], f.pts[i + 1].z));
+    // a vertical panel from the wall top up to just under the roof, along the plan line a–c. Where the roof dips to
+    // the wall top (at an eave) the panel ends exactly there; clamping the end instead would tilt its top edge
+    // and push it up through the roof.
+    const infill = (a, c) => {
+      const prof = M.roofProfile(plan, a, c), e = 0.005, gap = 0.01;
+      const lerp = (P, Q, t) => ({ x: P.x + (Q.x - P.x) * t, y: P.y + (Q.y - P.y) * t });
+      for (let i = 0; i + 1 < prof.length; i++) {
+        let A = prof[i], Bq = prof[i + 1], za = A.z - gap, zb = Bq.z - gap;
+        if (za <= e && zb <= e) continue;
+        if (za < 0) { A = lerp(A, Bq, za / (za - zb)); za = 0; }
+        if (zb < 0) { Bq = lerp(Bq, A, zb / (zb - za)); zb = 0; }
+        const a0 = V(A, 0), b0 = V(Bq, 0), a1 = V(A, za), b1 = V(Bq, zb);
+        if (zb > e) wallT.push(a0, b0, b1);
+        if (za > e) wallT.push(a0, b1, a1);
       }
-    } else if (R.type === 'shed') {
-      const hi = H + span * tan;
-      quad(roofT, P(u0, hi + o * tan, s0 - o), P(u1, hi + o * tan, s0 - o), P(u1, eave, s1 + o), P(u0, eave, s1 + o));
-      for (const u of [u0 + o, u1 - o]) wallT.push(P(u, H, s0), P(u, H, s1), P(u, hi, s0));
-      quad(wallT, P(u0 + o, H, s0), P(u1 - o, H, s0), P(u1 - o, hi, s0), P(u0 + o, hi, s0));
-      eaves.push([P(u0, eave, s1 + o), P(u1, eave, s1 + o)]);
-      rakes.push([P(u0, hi + o * tan, s0 - o), P(u1, hi + o * tan, s0 - o)]);
-      for (const u of [u0, u1]) rakes.push([P(u, hi + o * tan, s0 - o), P(u, eave, s1 + o)]);
-    } else { // butterfly: high outer edges, valley down the middle at wall-top height
-      const rise = (span / 2) * tan, yE = H + (span / 2 + o) * tan;
-      quad(roofT, P(u0, yE, s0 - o), P(u1, yE, s0 - o), P(u1, H, sc), P(u0, H, sc));
-      quad(roofT, P(u0, yE, s1 + o), P(u1, yE, s1 + o), P(u1, H, sc), P(u0, H, sc));
-      for (const u of [u0 + o, u1 - o]) wallT.push(P(u, H, s0), P(u, H + rise, s0), P(u, H, sc), P(u, H, sc), P(u, H + rise, s1), P(u, H, s1));
-      for (const s of [s0, s1]) quad(wallT, P(u0 + o, H, s), P(u1 - o, H, s), P(u1 - o, H + rise, s), P(u0 + o, H + rise, s));
-      rakes.push([P(u0, yE, s0 - o), P(u1, yE, s0 - o)], [P(u0, yE, s1 + o), P(u1, yE, s1 + o)]);
-      for (const u of [u0, u1]) rakes.push([P(u, yE, s0 - o), P(u, H, sc)], [P(u, yE, s1 + o), P(u, H, sc)]);
+    };
+    // along the outline, flush with the outer face of the walls standing on it (and past their corners), then along
+    // walls inside it that face out of the house
+    for (const e of plan.walls) {
+      const k = p.walls.reduce((m, w) => (G.project({ x: w.x1, y: w.y1 }, e.a, e.b).d < 0.08 && G.project({ x: w.x2, y: w.y2 }, e.a, e.b).d < 0.08 ? Math.max(m, w.t / 2) : m), 0);
+      const L = G.len(e.a, e.b), ux = (e.b.x - e.a.x) / L, uy = (e.b.y - e.a.y) / L;
+      infill({ x: e.a.x + e.nx * k - ux * k, y: e.a.y + e.ny * k - uy * k }, { x: e.b.x + e.nx * k + ux * k, y: e.b.y + e.ny * k + uy * k });
+    }
+    const inB = (x, y) => x > b.x - 0.05 && x < b.x + b.w + 0.05 && y > b.y - 0.05 && y < b.y + b.h + 0.05;
+    const onOutline = (w) => plan.walls.some((e) => G.project({ x: w.x1, y: w.y1 }, e.a, e.b).d < 0.08 && G.project({ x: w.x2, y: w.y2 }, e.a, e.b).d < 0.08);
+    for (const w of p.walls) {
+      if (!inB(w.x1, w.y1) || !inB(w.x2, w.y2) || onOutline(w)) continue;
+      const v = M.wallVec(w), half = w.t / 2;
+      for (const run of wallRuns(p, w, v)) {
+        if (indoor(run.plus) === indoor(run.minus)) continue; // inside the house the ceiling hides the roof space
+        const k = indoor(run.plus) ? -half : half; // flush with the face that looks out of the house
+        const s0 = run.a < 1e-6 ? -half : run.a, s1 = run.b > v.L - 1e-6 ? v.L + half : run.b;
+        const at = (s) => ({ x: v.a.x + v.ux * s + v.nx * k, y: v.a.y + v.uy * s + v.ny * k });
+        infill(at(s0), at(s1));
+      }
     }
     const g = new T.Group();
     const rg = surfaceGeo(roofT);
     g.add(new T.Mesh(rg, topMat), new T.Mesh(rg, mat('#efebe4', { roughness: 0.9, side: T.BackSide })));
     if (wallT.length) g.add(new T.Mesh(surfaceGeo(wallT), ext));
     if (quality) {
+      // each outer edge of the roof, split where it passes from one face to the next: level stretches the face falls
+      // away to are eaves, the rest (rakes, high edges) only get a board
+      const faces = M.roofFaces(plan), e = 1e-4;
+      for (const ed of plan.edges) for (const f of faces) {
+        const s = G.clipSeg(ed.a, ed.b, f.pts);
+        if (!s || G.len(s[0], s[1]) < 0.02) continue;
+        const q = f.plane, za = q.a * s[0].x + q.b * s[0].y + q.c, zb = q.a * s[1].x + q.b * s[1].y + q.c;
+        if (Math.abs(za - zb) < e && q.a * ed.nx + q.b * ed.ny < -e) eaves.push([V(s[0], za), V(s[1], zb), ed.nx, ed.ny]);
+        else rakes.push([V(s[0], za), V(s[1], zb)]);
+      }
       const trim = mat(st.trim, { roughness: 0.5 }), gutter = mat(st.trim === '#f8f7f4' ? '#eeeeec' : '#55595e', { roughness: 0.35, metalness: 0.4 });
-      const cx = alongX ? (u0 + u1) / 2 : sc, cz = alongX ? sc : (u0 + u1) / 2;
-      for (const [a, bb] of eaves) {
+      for (const [a, bb, nx, nz] of eaves) {
         g.add(beam(a, bb, 0.035, 0.2, trim, -0.06));
         // round gutter hung just outside the fascia
         const mx = (a[0] + bb[0]) / 2, mz = (a[2] + bb[2]) / 2, ex = bb[0] - a[0], ez = bb[2] - a[2], L = Math.hypot(ex, ez);
-        let nx = -ez / L, nz = ex / L;
-        if ((mx - cx) * nx + (mz - cz) * nz < 0) { nx = -nx; nz = -nz; }
         const gm = new T.Mesh(new T.CylinderGeometry(0.055, 0.055, L, 10), gutter);
         gm.position.set(mx + nx * 0.075, a[1] - 0.12, mz + nz * 0.075);
         gm.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(ex / L, 0, ez / L));
@@ -945,13 +1001,14 @@ window.FP = window.FP || {};
   /* ---------- furniture and plants: detailed models from src/furniture3d.js, a plain box if one is missing ---------- */
   function buildItem(it) {
     let g = null;
-    if (FP.furniture3d) { try { g = FP.furniture3d.item(it.kind, it.w, it.h, T, quality, KIT); } catch (e) { console.warn('furniture model failed', it.kind, e); g = null; } }
+    const elev = M.itemElev(it);
+    if (FP.furniture3d) { try { g = FP.furniture3d.item(it.kind, it.w, it.h, T, quality, KIT, elev); } catch (e) { console.warn('furniture model failed', it.kind, e); g = null; } }
     if (!g) { g = new T.Group(); g.add(B(-it.w / 2, it.w / 2, 0, 0.8, -it.h / 2, it.h / 2, '#dddad4')); }
-    g.position.set(it.x, FLOOR, it.y);
+    g.position.set(it.x, FLOOR + elev, it.y);
     g.rotation.y = (-(it.rot || 0) * Math.PI) / 180;
     tag(shadows(g), 'item', it.id);
-    // soft contact shadow on the floor under the piece
-    if (quality && it.kind !== 'rug' && !(C.items[it.kind] || {}).big) {
+    // soft contact shadow on the floor under the piece (not for one hung off the ground)
+    if (quality && it.kind !== 'rug' && !(C.items[it.kind] || {}).big && !(elev > 0.05)) {
       const x = it.w / 2 + 0.12, z = it.h / 2 + 0.12, y = 0.003;
       g.add(shadeQuad([-x, y, -z], [x, y, -z], [x, y, z], [-x, y, z], BLOB()));
     }
@@ -1150,7 +1207,7 @@ window.FP = window.FP || {};
 
     const outside = flat([{ x: -80, y: -80 }, { x: p.lot.w + 80, y: -80 }, { x: p.lot.w + 80, y: p.lot.h + 80 }, { x: -80, y: p.lot.h + 80 }], mat('#9fbf86'), -0.02);
     root.add(tag(outside, 'ground', 'outside'));
-    root.add(tag(flat(G.rectPts(0, 0, p.lot.w, p.lot.h), texMat('grass'), 0), 'ground', 'lot'));
+    root.add(tag(flat(p.lot.pts, texMat('grass'), 0), 'ground', 'lot'));
 
     if (L.landscape.visible) {
       p.areas.forEach((a, i) => {
@@ -1165,6 +1222,8 @@ window.FP = window.FP || {};
       for (const it of p.items) if (isSite(it)) root.add(buildItem(it));
       for (const fe of p.fences || []) root.add(buildFence(p, fe));
       for (const gt of p.gates || []) { const gg = buildGate(p, gt); if (gg) root.add(gg); }
+      // sprinkler heads, valve boxes and drip tubing; water when a zone runs (irrigation3d.js)
+      if (FP.irrigation3d) root.add(FP.irrigation3d.build(p, T, { quality }));
     }
     if (L.house.visible) {
       for (const r of p.rooms) root.add(tag(flat(r.pts, floorMat(r), FLOOR), 'room', r.id));
@@ -1175,6 +1234,9 @@ window.FP = window.FP || {};
       root.add(rf);
     }
     if (L.furniture.visible) for (const it of p.items) if (!isSite(it)) root.add(buildItem(it));
+    // outlets, lights and plumbing parts; with the Structure, Electrical or Water tool on, the frame, cables or pipes
+    // and the walls turned to glass (systems3d.js)
+    if (FP.systems3d) FP.systems3d.build(root, p, { T, H, FLOOR, wallGroups, planeHit });
     scene.add(root);
     buildCollision(p, H);
     placeSun(p);
@@ -1468,6 +1530,7 @@ window.FP = window.FP || {};
 
   function onDown(e) {
     if (walk.on) { if (!walk.locked) requestLock(); return; }
+    glide = null;
     renderer.domElement.setPointerCapture(e.pointerId);
     const st = S();
     const pan = e.button === 2 || e.button === 1 || e.shiftKey;
@@ -1475,6 +1538,14 @@ window.FP = window.FP || {};
     if (pan || st.preview) return;
 
     const all = hits(e);
+    // the Structure, Electrical and Water tools place and pick their own parts, and nothing else
+    if (FP.systems3d && FP.systems3d.active()) {
+      const r = FP.systems3d.down(e, all);
+      if (r.draw) { gesture.type = 'frameDraw'; gesture.draw = r.draw; return; } // already begun its own undo change
+      if (r.placed) { gesture = null; return; }
+      if (r.hit) { gesture.hit = r.hit; if (r.drag) { gesture.type = 'sys'; gesture.drag = r.drag; A().beginChange(); } }
+      return;
+    }
     const floorHit = all.find((x) => ['ground', 'room', 'area'].includes(x.object.userData.k));
     if ((st.tool === 'item' || st.tool === 'plant') && floorHit) {
       const pt = floorHit.point;
@@ -1532,6 +1603,12 @@ window.FP = window.FP || {};
       const rx = Math.cos(orbit.az), rz = -Math.sin(orbit.az), fx = -Math.sin(orbit.az), fz = -Math.cos(orbit.az);
       orbit.tx += (-dx * rx + dy * -fx) * k; orbit.tz += (-dx * rz + dy * -fz) * k;
       applyOrbit();
+    } else if (g.type === 'sys') {
+      g.drag(e); // an outlet along its wall, a light or a heater across the floor, or a framing piece sliding on its wall
+      syncSelection();
+    } else if (g.type === 'frameDraw') {
+      FP.systems3d.drawMove(e, g.draw, e.altKey); // Alt: pass through existing wood to make it longer
+      syncSelection();
     } else if (g.type === 'drag') {
       const pt = planeHit(e, new T.Plane(new T.Vector3(0, 1, 0), 0));
       if (!pt) return;
@@ -1556,7 +1633,9 @@ window.FP = window.FP || {};
     const g = gesture;
     gesture = null;
     if (!g) return;
-    if (g.type === 'drag' || g.type === 'slide') A().endChange(g.moved);
+    if (g.type === 'sys' && FP.systems3d) FP.systems3d.hideHud();
+    if (g.type === 'drag' || g.type === 'slide' || g.type === 'sys') A().endChange(g.moved);
+    else if (g.type === 'frameDraw') { if (FP.systems3d) FP.systems3d.hideHud(); A().endChange(true); } // adding a piece is always a change
     else if (!g.moved && !g.hit && g.type === 'orbit' && S().sel) A().select(null);
   }
 
@@ -1564,12 +1643,14 @@ window.FP = window.FP || {};
     if (S().preview) return;
     const h = hits(e).find(pickable);
     const k = h && h.object.userData.k;
-    renderer.domElement.style.cursor = k === 'item' || k === 'plant' || k === 'opening' ? 'move' : (S().tool === 'item' || S().tool === 'plant') ? 'crosshair' : 'grab';
+    const sys = FP.systems3d && FP.systems3d.cursor();
+    renderer.domElement.style.cursor = sys || (k === 'item' || k === 'plant' || k === 'opening' ? 'move' : (S().tool === 'item' || S().tool === 'plant') ? 'crosshair' : 'grab');
   }
 
   function onWheel(e) {
     e.preventDefault();
     if (walk.on) return;
+    glide = null;
     orbit.dist = Math.max(3, Math.min(180, orbit.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
     applyOrbit();
   }
@@ -1593,6 +1674,7 @@ window.FP = window.FP || {};
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (down && e.code === 'Escape' && !walk.locked) { exitWalk(); return; }
     if (down && e.code === 'KeyF' && !e.repeat) { toggleFullscreen(); e.preventDefault(); return; }
+    if (down && !e.repeat && FP.irrigation3d && FP.irrigation3d.key(e.code)) { e.preventDefault(); return; }
     walk.keys[e.code] = down;
     if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) e.preventDefault();
   }
@@ -1666,12 +1748,33 @@ window.FP = window.FP || {};
     if (walk.on) post.render(scene, camera, { hfov: fovNow(), shift: walk.shift, panini: lens === 'wide' ? PANINI : 0, pass: quality > 0 });
     else post.render(scene, camera, { hfov: (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) * 180) / Math.PI, shift: 0, panini: 0, pass: quality > 0 });
   }
+  // Orbit camera gliding to a spot (the irrigation zone that is running); any drag or scroll cancels it.
+  let glide = null;
+  // az (optional): also turn to look along that bearing, from whichever side is the shorter turn (the build guide
+  // faces the wall being framed).
+  function focus(x, z, dist, az) {
+    if (!camera || walk.on) return;
+    glide = { x, z, d: dist };
+    if (az != null) {
+      const turn = (a) => Math.atan2(Math.sin(a - orbit.az), Math.cos(a - orbit.az)), t0 = turn(az), t1 = turn(az + Math.PI);
+      glide.az = orbit.az + (Math.abs(t0) <= Math.abs(t1) ? t0 : t1);
+    }
+  }
   function loop(t) {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.05, (t - (last || t)) / 1000);
     last = t;
     if (walk.on) stepWalk(dt);
-    if (dirty || walk.on) { draw(); dirty = false; }
+    if (glide && !walk.on && !gesture) {
+      const k = 1 - Math.exp(-dt * 2.5);
+      orbit.tx += (glide.x - orbit.tx) * k; orbit.tz += (glide.z - orbit.tz) * k; orbit.dist += (glide.d - orbit.dist) * k;
+      const turn = glide.az == null ? 0 : glide.az - orbit.az;
+      orbit.az += turn * k;
+      if (Math.abs(glide.x - orbit.tx) + Math.abs(glide.z - orbit.tz) + Math.abs(glide.d - orbit.dist) + Math.abs(turn) < 0.02) glide = null;
+      applyOrbit();
+    }
+    const water = FP.irrigation3d ? FP.irrigation3d.tick(dt, walk.on) : false;
+    if (dirty || walk.on || water) { draw(); dirty = false; }
   }
 
   function show() {
@@ -1687,6 +1790,8 @@ window.FP = window.FP || {};
   }
   function hide() {
     active = false;
+    glide = null;
+    if (FP.irrigation3d) FP.irrigation3d.stop();
     if (walk.on) exitWalk();
     if (host) host.hidden = true;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -1749,7 +1854,7 @@ window.FP = window.FP || {};
     feel: () => feel, setFeel(v) { feel = Math.max(1, Math.min(1.5, Math.round(v * 20) / 20)); save('fp.feel', feel); dirty = true; },
     straight: () => straight, setStraight(v) { straight = !!v; save('fp.straight', straight ? 1 : 0); dirty = true; },
     time: () => hour, setTime(h) { hour = Math.max(6, Math.min(19, h)); save('fp.time', hour); if (scene && root) placeSun(A().shownProject()); },
-    toggleFullscreen,
+    toggleFullscreen, focus, redraw() { dirty = true; },
     // Stand at plan point (x, y) facing yaw degrees (0 = north, 90 = west), looking pitch degrees up; starts walking if needed.
     walkTo(x, y, yawDeg, pitchDeg) { if (!walk.on) startWalk(); walk.x = x; walk.z = y; walk.yaw = ((yawDeg || 0) * Math.PI) / 180; walk.pitch = ((pitchDeg || 0) * Math.PI) / 180; dirty = true; },
     isActive: () => active, isWalking: () => walk.on, isLocked: () => walk.locked, roofShown: () => showRoof

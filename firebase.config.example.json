@@ -1,0 +1,6 @@
+{
+  "apiKey": "AIza…  (Firebase console → Project settings → General → Web API key)",
+  "projectId": "your-firebase-project-id",
+  "googleClientId": "1234567890-abc…apps.googleusercontent.com  (Google Cloud → APIs & Services → Credentials → OAuth client, type Desktop app)",
+  "googleClientSecret": "GOCSPX-…  (the same Desktop OAuth client)"
+}

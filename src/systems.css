@@ -1,0 +1,39 @@
+/* Structure, Electrical and Water tools: their options bar and inspector (systems-panel.js). */
+.sys-warn { color: #b26a00; }
+.sys-key { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.sys-key i { width: 14px; height: 4px; border-radius: 2px; margin-left: 6px; }
+.sys-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 10px 8px; margin: 0 0 10px; }
+.sys-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sys-card-head i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.sys-card-head input { flex: 1; min-width: 0; font-weight: 600; }
+.sys-load { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; margin-top: 6px; }
+.sys-load i { display: block; height: 100%; background: var(--accent); }
+.sys-load.over i { background: #d9822b; }
+/* shown while a framing piece is drawn or moved: how far it sits from the floor/ceiling or the nearest wood */
+.sys-hud {
+  position: absolute; left: 12px; bottom: 12px; z-index: 3;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; box-shadow: var(--shadow);
+  color: var(--text); font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap;
+}
+/* build guide (structure): the step slider under the 3D view, and the step card and fastener list in the inspector */
+.sys-guide {
+  position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); z-index: 3; width: min(620px, calc(100% - 24px)); /* clear of the zoom control */
+  display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+}
+.sys-guide[hidden] { display: none; }
+.sys-guide .icon-btn { flex: none; font-size: 22px; line-height: 1; color: var(--text); }
+.sys-guide-mid { flex: 1; min-width: 0; }
+.sys-guide-top { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; white-space: nowrap; }
+.sys-guide-top b { font-variant-numeric: tabular-nums; }
+.sys-guide-top span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.sys-guide input[type=range] { display: block; width: 100%; height: 18px; margin: 0; padding: 0; border: 0; background: transparent; accent-color: var(--accent); cursor: pointer; }
+.sys-step { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 4px; margin: 0 0 10px; }
+.sys-step-t { font-weight: 600; }
+.sys-step-s { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+.sys-step p { margin: 0 0 8px; line-height: 1.45; }
+.sys-fix { display: flex; gap: 9px; margin: 0 0 10px; }
+.sys-fix > i { width: 10px; height: 10px; border-radius: 2px; flex: none; margin-top: 4px; }
+.sys-fix b { display: block; }
+.sys-fix span { display: block; color: var(--muted); font-size: 12px; margin: 1px 0 3px; }
+.sys-fix p { margin: 0; line-height: 1.45; }
