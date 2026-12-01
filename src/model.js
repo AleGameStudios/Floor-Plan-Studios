@@ -1,4 +1,7 @@
-// Project data model. All coordinates are metres; the lot's top-left corner is (0, 0).
+// Project data model. All coordinates are metres; the lot's top-left corner is always (0, 0).
+//   lot:      { pts: [{x,y} × 4], w, h }   the plot, usually a plain rectangle but any quadrilateral (pts[0] is
+//             always (0, 0); w, h are always the bounding box of pts, kept for things that only need a rough size:
+//             the camera, the background fill, irrigation's grid)
 //   walls:    { id, x1, y1, x2, y2, t, kind: 'exterior'|'interior' }   (centre lines)
 //   openings: { id, wall, pos, w, type, hinge: 'start'|'end', side: 1|-1 }  pos = metres from wall start to centre
 //   rooms:    { id, name, kind, use, floor, pts: [{x,y}] }               outlines on wall centre lines
@@ -28,12 +31,28 @@ window.FP = window.FP || {};
       return M.normalize({ name: name || 'Untitled project', lot: { w: 30, h: 40 }, settings: { sizes: 'clear' } });
     },
 
+    // Validates p.lot.pts (always 4 points, the first pinned at the origin, none negative) and keeps p.lot.w/h as
+    // its bounding box — a plain rectangle unless the plot has been dragged into an irregular quadrilateral.
+    normalizeLot(p) {
+      const fin = (v) => typeof v === 'number' && isFinite(v);
+      const fallbackW = Math.max(5, fin(+p.lot.w) ? +p.lot.w : 30), fallbackH = Math.max(5, fin(+p.lot.h) ? +p.lot.h : 40);
+      let pts = p.lot.pts;
+      const ok = Array.isArray(pts) && pts.length === 4 && pts.every((q) => q && fin(+q.x) && fin(+q.y))
+        && Math.abs(pts[0].x) < 1e-6 && Math.abs(pts[0].y) < 1e-6 && G.area(pts) > 1;
+      if (!ok) pts = G.rectPts(0, 0, fallbackW, fallbackH);
+      p.lot.pts = pts.map((q, i) => ({ x: i === 0 ? 0 : G.round(Math.max(0, +q.x), 2), y: i === 0 ? 0 : G.round(Math.max(0, +q.y), 2) }));
+      const xs = p.lot.pts.map((q) => q.x), ys = p.lot.pts.map((q) => q.y);
+      p.lot.w = G.round(Math.max(...xs), 2) || fallbackW;
+      p.lot.h = G.round(Math.max(...ys), 2) || fallbackH;
+    },
+    lotArea(p) { return G.area(p.lot.pts); },
+
     normalize(p) {
       p = p || {};
       p.version = 1;
       p.name = p.name || 'Untitled project';
       p.lot = p.lot || { w: 30, h: 40 };
-      p.lot.w = +p.lot.w || 30; p.lot.h = +p.lot.h || 40;
+      M.normalizeLot(p);
       for (const k of Object.values(LISTS)) p[k] = Array.isArray(p[k]) ? p[k] : [];
       p.settings = Object.assign({ grid: 0.25, decimals: 2, wallH: 2.7 }, p.settings || {});
       p.settings.roof = Object.assign({ type: 'flat', pitch: 22, overhang: 0.5, slab: 0.3, material: 'membrane', color: '#cfcac2' }, p.settings.roof || {});
@@ -279,10 +298,11 @@ window.FP = window.FP || {};
       return lf ? (it.elev == null || !isFinite(+it.elev) ? lf.def : +it.elev) : 0;
     },
     list(p, k) { return p[LISTS[k]]; },
-    find(p, k, id) { return (p[LISTS[k]] || []).find((e) => e.id === id) || null; },
+    find(p, k, id) { return k === 'lot' ? p.lot : (p[LISTS[k]] || []).find((e) => e.id === id) || null; },
 
     remove(p, k, id) {
       const key = LISTS[k];
+      if (!key) return; // the lot (and anything else outside LISTS) cannot be removed this way
       p[key] = p[key].filter((e) => e.id !== id);
       if (k === 'wall') {
         p.openings = p.openings.filter((o) => o.wall !== id);
@@ -919,7 +939,7 @@ window.FP = window.FP || {};
     stats(p) {
       const s = {
         rooms: [], indoor: 0, covered: 0, outdoor: 0,
-        lot: p.lot.w * p.lot.h, ground: {}, groundTotal: 0,
+        lot: M.lotArea(p), ground: {}, groundTotal: 0,
         plants: {}, plantCount: 0, fences: {}, gates: {}, openings: {}, wallLen: { exterior: 0, interior: 0 }
       };
       // Room areas are usable floor inside the walls. "Built" adds the walls: centre-line area of

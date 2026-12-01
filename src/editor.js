@@ -6,7 +6,7 @@ window.FP = window.FP || {};
   const G = FP.geom, M = FP.model, C = FP.catalog;
   // Pools, quinchos and sports fields are items that sit in the landscape layer.
   const layerOf = (k, id) => (k === 'item' ? ((FP.catalog.items[(FP.model.find(FP.app.shownProject(), 'item', id) || {}).kind] || {}).layer || 'furniture') : LAYER_OF[k]);
-  const LAYER_OF = { wall: 'house', opening: 'house', room: 'house', item: 'furniture', area: 'landscape', plant: 'landscape', fence: 'landscape', gate: 'landscape', sprinkler: 'irrigation', drip: 'irrigation', zone: 'irrigation' };
+  const LAYER_OF = { wall: 'house', opening: 'house', room: 'house', item: 'furniture', area: 'landscape', plant: 'landscape', fence: 'landscape', gate: 'landscape', sprinkler: 'irrigation', drip: 'irrigation', zone: 'irrigation', lot: 'house' };
   // While the Irrigation tool is on, only irrigation parts and the well can be picked; at other times irrigation parts never are.
   const irrOn = () => FP.app.state.tool === 'irrigation';
   const IRR = () => FP.app.state.opts.irr;
@@ -89,7 +89,7 @@ window.FP = window.FP || {};
     if (sel.k === 'sprinkler') return '<circle cx="' + f(e.x) + '" cy="' + f(e.y) + '" r="' + f(0.3 + px(2)) + '" stroke-width="' + f(sw) + '"' + st + '/>';
     if (sel.k === 'zone') { const h = 0.27 + px(2); return '<rect x="' + f(e.valve.x - h) + '" y="' + f(e.valve.y - h) + '" width="' + f(2 * h) + '" height="' + f(2 * h) + '" rx="' + f(px(3)) + '" stroke-width="' + f(sw) + '"' + st + '/>'; }
     if (sel.k === 'drip') return '<' + (e.closed ? 'polygon' : 'polyline') + ' points="' + ptsAttr(e.pts) + '" stroke-width="' + f(px(strong ? 7 : 6)) + '"' + style('stroke:var(--accent);fill:none;opacity:' + (strong ? 0.45 : 0.3)) + '/>';
-    if (sel.k === 'room' || sel.k === 'area') return '<polygon points="' + ptsAttr(e.pts) + '" stroke-width="' + f(sw) + '"' + st + '/>';
+    if (sel.k === 'room' || sel.k === 'area' || sel.k === 'lot') return '<polygon points="' + ptsAttr(e.pts) + '" stroke-width="' + f(sw) + '"' + st + '/>';
     if (sel.k === 'wall') {
       const v = M.wallVec(e), h = e.t / 2 + px(2);
       const Q = (d, k) => ({ x: v.a.x + v.ux * d + v.nx * k, y: v.a.y + v.uy * d + v.ny * k });
@@ -128,6 +128,7 @@ window.FP = window.FP || {};
     const sq = (x, y, i) => '<rect data-h="' + i + '" x="' + f(x - hs) + '" y="' + f(y - hs) + '" width="' + f(hs * 2) + '" height="' + f(hs * 2) + '" rx="' + f(px(1.5)) + '" stroke-width="' + f(px(1.5)) + '"' + style('fill:var(--panel);stroke:var(--accent);cursor:move') + '/>';
     if (sel.k === 'wall' || sel.k === 'fence') return sq(e.x1, e.y1, 1) + sq(e.x2, e.y2, 2);
     if (sel.k === 'room' || sel.k === 'area' || sel.k === 'drip') return e.pts.map((q, i) => sq(q.x, q.y, i)).join('');
+    if (sel.k === 'lot') return e.pts.map((q, i) => (i === 0 ? '' : sq(q.x, q.y, i))).join(''); // corner 0 stays the plot's fixed (0,0) origin
     if (sel.k === 'plant') return sq(e.x + e.r, e.y, 'r');
     if (sel.k === 'sprinkler') { const a = ((e.arc >= 360 ? 0 : e.dir + e.arc / 2) * Math.PI) / 180; return sq(e.x + Math.cos(a) * e.r, e.y + Math.sin(a) * e.r, 'r'); }
     return '';
@@ -312,7 +313,7 @@ window.FP = window.FP || {};
   function beamSegments(all) {
     const p = P(), segs = [];
     const poly = (pts) => pts.forEach((a, i) => segs.push([a, pts[(i + 1) % pts.length]]));
-    poly([{ x: 0, y: 0 }, { x: p.lot.w, y: 0 }, { x: p.lot.w, y: p.lot.h }, { x: 0, y: p.lot.h }]);
+    poly(p.lot.pts);
     for (const w of p.walls) {
       const v = M.wallVec(w), h = w.t / 2, Q = (d, k) => ({ x: v.a.x + v.ux * d + v.nx * k, y: v.a.y + v.uy * d + v.ny * k });
       poly([Q(0, -h), Q(v.L, -h), Q(v.L, h), Q(0, h)]);
@@ -345,7 +346,7 @@ window.FP = window.FP || {};
   // The gap through point c, sideways and up and down.
   function laserAt(c) {
     const p = P(), segs = beamSegments(S().opts.laserAll);
-    if (c.x < 0 || c.y < 0 || c.x > p.lot.w || c.y > p.lot.h) return null;
+    if (!G.pointInPoly(c, p.lot.pts)) return null;
     const g = (dx, dy) => { const d = beam(c, dx, dy, segs); return d == null ? 0 : d; };
     return { c: { x: c.x, y: c.y }, l: g(-1, 0), r: g(1, 0), u: g(0, -1), d: g(0, 1) };
   }
@@ -387,7 +388,7 @@ window.FP = window.FP || {};
     for (const fe of p.fences) if (fe.id !== opt.excludeFence) out.push({ x: fe.x1, y: fe.y1 }, { x: fe.x2, y: fe.y2 });
     for (const r of p.rooms) if (r.id !== opt.excludeShape) out.push(...r.pts);
     for (const a of p.areas) if (a.id !== opt.excludeShape) out.push(...a.pts);
-    out.push({ x: 0, y: 0 }, { x: p.lot.w, y: 0 }, { x: p.lot.w, y: p.lot.h }, { x: 0, y: p.lot.h });
+    out.push(...p.lot.pts);
     return out;
   }
 
@@ -565,7 +566,7 @@ window.FP = window.FP || {};
     const cur = A().curRefs();
     // Shift-click (or Ctrl/Cmd-click) adds a thing to the selection or takes it out
     const onlyThis = cur.length === 1 && cur[0].id === (hit && hit.id);
-    if (hit && (e.ctrlKey || e.metaKey || (e.shiftKey && cur.length && !onlyThis))) {
+    if (hit && hit.k !== 'lot' && (e.ctrlKey || e.metaKey || (e.shiftKey && cur.length && !onlyThis))) {
       A().selectMany(cur.some((r) => r.id === hit.id) ? cur.filter((r) => r.id !== hit.id) : cur.concat([hit]));
       return;
     }
@@ -575,6 +576,7 @@ window.FP = window.FP || {};
       delete T.box;
       return;
     }
+    if (hit.k === 'lot') { A().select(hit); return; } // the plot reshapes only by its corner handles, not as a whole
     if (cur.length > 1 && cur.some((r) => r.id === hit.id)) return startMoveMany(cur, w, e);
     const grp = M.groupOf(P(), hit);
     if (grp) { A().selectMany(grp.members); return startMoveMany(grp.members, w, e); }
@@ -774,6 +776,25 @@ window.FP = window.FP || {};
         } else {
           ent.pts[i] = { x: G.round(q.x), y: G.round(q.y) };
         }
+      } else if (d.sel.k === 'lot') {
+        // corner 0 is the plot's fixed origin, so it never moves; the other three reshape it. Still an axis
+        // rectangle beforehand: dragging one corner resizes it keeping that shape, like today's Width/Depth
+        // fields, pivoting on whichever corner is diagonally opposite — the usual room/area behaviour — except
+        // corner 0 itself is excluded from that pivoting, so it always stays put.
+        const i = +d.h, q = snapPoint(w, { excludeShape: ent.id });
+        const nx = Math.max(0, G.round(q.x)), ny = Math.max(0, G.round(q.y));
+        let pts;
+        if (G.isAxisRect(o.pts)) {
+          const c = o.pts[i];
+          pts = o.pts.map((v, j) => {
+            if (j === 0) return { x: 0, y: 0 };
+            if (j === i) return { x: nx, y: ny };
+            return { x: Math.abs(v.x - c.x) < 1e-6 ? nx : v.x, y: Math.abs(v.y - c.y) < 1e-6 ? ny : v.y };
+          });
+        } else {
+          pts = o.pts.map((v, j) => (j === i ? { x: nx, y: ny } : v));
+        }
+        if (G.area(pts) > 1) { ent.pts = pts; M.normalizeLot(p); } // keeps lot.w/h (the bounding box) in step live
       } else if (d.sel.k === 'plant') {
         ent.r = G.round(Math.max(0.15, Math.hypot(w.x - ent.x, w.y - ent.y)), 2);
       }

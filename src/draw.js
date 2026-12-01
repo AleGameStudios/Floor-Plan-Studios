@@ -718,8 +718,21 @@ window.FP = window.FP || {};
 
   function dimensions(p) {
     let s = '<g class="dims" font-family="Avenir Next, Helvetica Neue, Arial, sans-serif" fill="' + PL.text + '" paint-order="stroke" stroke-linejoin="round" pointer-events="none">';
-    s += dimLine(0, -1.1, p.lot.w, -1.1, fm(p.lot.w) + ' m', 1);
-    s += dimLine(-1.1, 0, -1.1, p.lot.h, fm(p.lot.h) + ' m', 1);
+    if (G.isAxisRect(p.lot.pts)) {
+      s += dimLine(0, -1.1, p.lot.w, -1.1, fm(p.lot.w) + ' m', 1);
+      s += dimLine(-1.1, 0, -1.1, p.lot.h, fm(p.lot.h) + ' m', 1);
+    } else {
+      // an irregular plot: one dimension line per side, offset outward from its own edge
+      const pts = p.lot.pts, c = G.centroid(pts), off = 1.1;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (L < 1e-6) continue;
+        let nx = -(b.y - a.y) / L, ny = (b.x - a.x) / L;
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        if ((mx - c.x) * nx + (my - c.y) * ny < 0) { nx = -nx; ny = -ny; }
+        s += dimLine(a.x + nx * off, a.y + ny * off, b.x + nx * off, b.y + ny * off, fm(L) + ' m', 1);
+      }
+    }
     for (const g of structures(p)) {
       s += dimLine(g.x0, g.y0 - 1.0, g.x1, g.y0 - 1.0, fm(g.x1 - g.x0) + ' m', 1);
       s += dimLine(g.x0 - 1.0, g.y0, g.x0 - 1.0, g.y1, fm(g.y1 - g.y0) + ' m', 1);
@@ -743,13 +756,15 @@ window.FP = window.FP || {};
     let s = '';
 
     s += '<rect x="-60" y="-60" width="' + f(W + 120) + '" height="' + f(H + 120) + '" fill="' + surround + '"/>';
+    const lotPts = ptsAttr(p.lot.pts);
     if (render) {
-      s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="url(#pat-grass)"/>';
+      s += '<polygon points="' + lotPts + '" fill="url(#pat-grass)"/>';
     } else {
-      s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + PL.lot + '"/>';
-      s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + PL.grid + '"/><rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + PL.grid5 + '"/>';
+      s += '<polygon points="' + lotPts + '" fill="' + PL.lot + '"/>';
+      s += '<polygon points="' + lotPts + '" fill="' + PL.grid + '"/><polygon points="' + lotPts + '" fill="' + PL.grid5 + '"/>';
     }
-    s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none" stroke="' + (render ? '#7d6b55' : PL.lotEdge) + '" stroke-width=".06" stroke-dasharray="' + (render ? '0' : '.4 .2') + '"/>';
+    // the boundary itself, pickable (click near the dashed line to select and reshape the plot)
+    s += '<g data-k="lot" data-id="lot"><polygon points="' + lotPts + '" fill="none" stroke="' + (render ? '#7d6b55' : PL.lotEdge) + '" stroke-width=".06" stroke-dasharray="' + (render ? '0' : '.4 .2') + '"/></g>';
 
     if (L.landscape) {
       s += '<g class="areas">';

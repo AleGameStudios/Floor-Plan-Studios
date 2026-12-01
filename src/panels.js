@@ -39,8 +39,8 @@ window.FP = window.FP || {};
     { id: 'laser', icon: 'laser', key: 'L', name: 'Laser gap', label: 'Laser measure: how wide is this space?' },
     { id: 'zone', icon: 'zone', key: 'Z', name: 'Area', label: 'Measure an area (drag a rectangle)' }
   ];
-  const KIND_LABEL = { member: 'Framing piece', elec: 'Electrical device', plumb: 'Plumbing part', wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object', sprinkler: 'Sprinkler', drip: 'Drip line', zone: 'Zone' };
-  const KIND_ICON = { member: 'frame', elec: 'bolt', plumb: 'pipe', wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item', sprinkler: 'sprinkler', drip: 'drip', zone: 'valve', well: 'drop' };
+  const KIND_LABEL = { member: 'Framing piece', elec: 'Electrical device', plumb: 'Plumbing part', wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object', sprinkler: 'Sprinkler', drip: 'Drip line', zone: 'Zone', lot: 'Lot' };
+  const KIND_ICON = { member: 'frame', elec: 'bolt', plumb: 'pipe', wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item', sprinkler: 'sprinkler', drip: 'drip', zone: 'valve', well: 'drop', lot: 'house' };
 
   /* ---------- small DOM helpers ---------- */
   function el(tag, attrs, ...kids) {
@@ -369,6 +369,12 @@ window.FP = window.FP || {};
     { const v = FP.systemsPanel.inspector(st, sel, e); if (v) return v; }
     if (!e) return projectInspector();
 
+    if (sel.k === 'lot') {
+      wrap.append(head('lot', 'Lot', fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(M.lotArea(p))));
+      wrap.append(...lotFields(true));
+      return wrap;
+    }
+
     const del = btn('Delete', () => { edit((q) => M.remove(q, sel.k, sel.id)); A().select(null); }, 'danger', 'trash');
     const dup = btn('Duplicate', () => A().duplicate(), '', 'copy');
 
@@ -693,16 +699,44 @@ window.FP = window.FP || {};
         'that much larger, while every measurement stays exact. Use 1.0× to see true eye level. The wide lens shows more of the room without stretching the edges. F goes full screen.'));
   }
 
+  // The plot's size: a plain rectangle (Width/Depth, as always) unless it has been dragged into an irregular
+  // quadrilateral, when it shows each side's length instead (read-only: drag a corner in the plan to change them)
+  // plus a way back to a rectangle. Shared by the project panel and by selecting the plot itself in the plan.
+  // selected: true when shown because the plot itself is selected (its corner handles are already showing in the
+  // plan) — then there is no need to offer a way to select it. False in the general project panel, where the plot's
+  // own dashed boundary can be hard to find (hidden under a wall, fence or paving flush with it), so a button
+  // selects it directly instead of asking the user to hunt for and click a thin line.
+  function lotFields(selected) {
+    const p = P(), rect = G.isAxisRect(p.lot.pts);
+    const setRect = (w, h) => edit((q) => { q.lot.pts = G.rectPts(0, 0, w, h); M.normalizeLot(q); });
+    const out = [];
+    if (rect) {
+      out.push(el('div', { class: 'row2' },
+        field('Lot width', numInput(p.lot.w, (v) => setRect(Math.max(5, v), p.lot.h), { step: 0.5 })),
+        field('Lot depth', numInput(p.lot.h, (v) => setRect(p.lot.w, Math.max(5, v)), { step: 0.5 }))));
+    } else {
+      const pts = p.lot.pts, side = (i) => fm(G.len(pts[i], pts[(i + 1) % 4])) + ' m';
+      out.push(el('div', { class: 'row2' },
+        field('North side', el('span', { class: 'ro' }, side(0))), field('East side', el('span', { class: 'ro' }, side(1)))),
+        el('div', { class: 'row2' },
+          field('South side', el('span', { class: 'ro' }, side(2))), field('West side', el('span', { class: 'ro' }, side(3)))),
+        el('div', { class: 'actions' }, btn('Reset to a rectangle', () => setRect(p.lot.w, p.lot.h), '', null)));
+    }
+    if (!selected) out.push(el('div', { class: 'actions' }, btn('Show its corners to drag', () => A().select({ k: 'lot', id: 'lot' }), '', 'frame')));
+    out.push(el('p', { class: 'note', style: 'margin:6px 0 0' },
+      rect ? 'Drag a corner of the plot in the plan to make it an irregular quadrilateral instead; its near (north-west) corner stays put.'
+        : 'Its near (north-west) corner is fixed; drag any of the other three corners in the plan to reshape it further.'));
+    return out;
+  }
+
   function projectInspector() {
     const p = P(), st = S();
     const wrap = el('div');
-    wrap.append(head('house', p.name, 'Lot ' + fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(p.lot.w * p.lot.h)));
+    wrap.append(head('house', p.name, 'Lot ' + fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(M.lotArea(p))));
     wrap.append(
       el('div', { class: 'sec-title' }, 'Project'),
       field('Name', textInput(p.name, (v) => edit(() => { p.name = v || 'Untitled project'; }))),
-      el('div', { class: 'row2' },
-        field('Lot width', numInput(p.lot.w, (v) => edit(() => { p.lot.w = Math.max(5, v); }), { step: 0.5 })),
-        field('Lot depth', numInput(p.lot.h, (v) => edit(() => { p.lot.h = Math.max(5, v); }), { step: 0.5 }))),
+      ...lotFields(false),
       field('Snap step', selectInput(String(st.snap), [['0.01', '1 cm'], ['0.05', '5 cm'], ['0.1', '10 cm'], ['0.25', '25 cm'], ['0.5', '50 cm'], ['1', '1 m'], ['0', 'Off']], (v) => A().setSnap(v))),
       field('Scroll wheel', selectInput(st.wheel, [['zoom', 'Zooms'], ['pan', 'Pans (pinch zooms)']], (v) => A().setWheel(v)))
     );

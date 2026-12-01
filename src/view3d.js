@@ -1207,7 +1207,7 @@ window.FP = window.FP || {};
 
     const outside = flat([{ x: -80, y: -80 }, { x: p.lot.w + 80, y: -80 }, { x: p.lot.w + 80, y: p.lot.h + 80 }, { x: -80, y: p.lot.h + 80 }], mat('#9fbf86'), -0.02);
     root.add(tag(outside, 'ground', 'outside'));
-    root.add(tag(flat(G.rectPts(0, 0, p.lot.w, p.lot.h), texMat('grass'), 0), 'ground', 'lot'));
+    root.add(tag(flat(p.lot.pts, texMat('grass'), 0), 'ground', 'lot'));
 
     if (L.landscape.visible) {
       p.areas.forEach((a, i) => {

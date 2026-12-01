@@ -371,7 +371,7 @@ window.FP = window.FP || {};
       return selectMany(made);
     }
     const s = state.sel;
-    if (!s || state.preview) return;
+    if (!s || state.preview || s.k === 'lot') return;
     const src = M.find(state.project, s.k, s.id);
     if (!src) return;
     const c = JSON.parse(JSON.stringify(src));
@@ -415,7 +415,7 @@ window.FP = window.FP || {};
       return;
     }
     const s = state.sel;
-    if (!s) return;
+    if (!s || s.k === 'lot') return; // the plot's corner 0 is fixed; it does not slide as a whole
     mutate((p) => {
       const e = M.find(p, s.k, s.id);
       if (!e) return;
