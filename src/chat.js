@@ -30,13 +30,10 @@ window.FP = window.FP || {};
   let open = false;
   let running = false;
   let auto = store.get('fp.chat.auto') !== '0';
-  let status = null;             // last Claude Code status check
   let ticker = 0;
   let t0 = 0;
   let draft = '';
-  let loginRunning = false;
-  let loginUrl = null;
-  let loginErr = '';
+  const CA = FP.claudeAccount;   // Claude Code status, install and sign-in, shared with the home screen
 
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -55,28 +52,12 @@ window.FP = window.FP || {};
   const convo = () => { const k = key(); if (!convos.has(k)) convos.set(k, []); return convos.get(k); };
 
   /* ---------- Claude Code status ---------- */
-  async function checkStatus(force) {
-    if (!api) { status = { found: false, error: 'The chat needs the desktop app.' }; return; }
-    if (status && status.found && status.subscription && !force) return;
-    status = null; draw();
-    try { status = await api.claudeStatus(); } catch (e) { status = { found: false, error: String(e && e.message || e) }; }
-    draw();
-  }
-  // Sign in with a Claude account without leaving the app: the CLI opens the browser, we wait for it to finish.
+  const ready = () => CA.ready();
+  // Install if needed, then sign in with a Claude account without leaving the app (the CLI opens the browser).
   async function signIn() {
-    if (!api || loginRunning) return;
-    loginRunning = true; loginUrl = null; loginErr = '';
-    draw();
-    let r;
-    try { r = await api.claudeLogin(); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
-    loginRunning = false; loginUrl = null;
-    if (!r.ok && r.error !== 'Cancelled.') loginErr = r.error;
-    await checkStatus(true);
-    if (ready()) A().toast('Signed in. You can chat now.');
+    if (await CA.connect()) A().toast('Signed in. You can chat now.');
   }
-  if (api && api.onLoginUrl) api.onLoginUrl((u) => { loginUrl = u; if (loginRunning) draw(); });
-
-  const ready = () => !!(status && status.found && status.subscription);
+  CA.subscribe(() => { if (open) draw(); });
 
   /* ---------- describing a change ---------- */
   function describe(d) {
@@ -109,7 +90,7 @@ window.FP = window.FP || {};
     if (!text || running) return;
     if (!api) { A().toast('The chat only works in the desktop app.'); return; }
     if (!$('modal').hidden) { A().toast('Close the open dialog first.'); return; }
-    if (!ready()) { await checkStatus(true); if (!ready()) return; }
+    if (!ready()) { await CA.check(true); if (!ready()) return; }
 
     const list = convo();
     const history = list.filter((m) => !m.error).map((m) => ({ role: m.role, text: m.text }));
@@ -134,7 +115,7 @@ window.FP = window.FP || {};
     if (!res || !res.ok) {
       const msg = (res && res.error) || 'Claude did not answer.';
       target.push({ role: 'assistant', text: msg === 'Cancelled.' ? 'Stopped.' : msg, error: msg !== 'Cancelled.' });
-      if (/not signed in|billed per use|not found/i.test(msg)) status = null;
+      if (/not signed in|billed per use|not found/i.test(msg)) CA.check(true);
       draw(true);
       return;
     }
@@ -213,6 +194,7 @@ window.FP = window.FP || {};
     const prev = root.querySelector('.msgs');
     const keepTop = prev && !scroll ? prev.scrollTop : null;
     root.innerHTML = '';
+    const st = CA.state, status = st.status;
 
     const pill = el('span', { class: 'pill' }, 'Checking Claude Code…');
     if (status) {
@@ -237,17 +219,19 @@ window.FP = window.FP || {};
     const list = convo();
     if (status && !ready() && status.error) {
       const acts = el('div', { class: 'actions' });
-      if (loginRunning) {
+      if (st.installing) {
+        acts.append(el('span', { class: 'spinner' }), el('span', { class: 'note' }, 'Installing Claude Code…'));
+      } else if (st.login) {
         acts.append(el('span', { class: 'spinner' }), el('span', { class: 'note' }, 'Waiting for you to finish signing in in your browser…'));
-        if (loginUrl) acts.append(el('button', { class: 'btn small', onclick: () => api.openExternal(loginUrl) }, 'Open sign-in page'));
-        acts.append(el('button', { class: 'btn small', onclick: () => api.claudeLoginCancel() }, 'Cancel'));
+        if (st.loginUrl) acts.append(el('button', { class: 'btn small', onclick: () => CA.openLoginPage() }, 'Open sign-in page'));
+        acts.append(el('button', { class: 'btn small', onclick: () => CA.cancel() }, 'Cancel'));
       } else {
-        if (status.found) acts.append(el('button', { class: 'accent-btn small', onclick: signIn }, 'Sign in with Claude'));
-        acts.append(el('button', { class: 'btn small', onclick: () => checkStatus(true) }, 'Check again'));
+        acts.append(el('button', { class: 'accent-btn small', onclick: signIn }, status.found ? 'Sign in with Claude' : 'Install Claude Code and sign in'));
+        acts.append(el('button', { class: 'btn small', onclick: () => CA.check(true) }, 'Check again'));
       }
       msgs.append(el('div', { class: 'msg bot' },
-        el('div', { class: 'b err' }, status.found && !loginRunning && /not signed in/i.test(status.error) ? 'Claude Code is not signed in yet. Use the button below, then approve the sign-in in your browser.' : status.error),
-        loginErr ? el('div', { class: 'b err' }, loginErr) : null,
+        el('div', { class: 'b err' }, status.found && !st.login && /not signed in/i.test(status.error) ? 'Claude Code is not signed in yet. Use the button below, then approve the sign-in in your browser.' : status.error),
+        st.error ? el('div', { class: 'b err' }, st.error) : null,
         acts));
     }
     if (!list.length && !running) {
@@ -289,7 +273,7 @@ window.FP = window.FP || {};
     const root = $('chat');
     root.hidden = !v;
     $('btnChat').classList.toggle('active', v);
-    if (v) { shownFor = key(); draw(true); checkStatus(false); const ta = root.querySelector('textarea'); if (ta) ta.focus(); }
+    if (v) { shownFor = key(); draw(true); CA.check(false); const ta = root.querySelector('textarea'); if (ta) ta.focus(); }
   }
   function toggle() { setOpen(!open); }
   function onDesignChange() { if (open && shownFor !== key()) { shownFor = key(); draft = ''; draw(true); } }

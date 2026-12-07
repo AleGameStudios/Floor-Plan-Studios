@@ -35,9 +35,11 @@ function buildMenu() {
         { label: 'New Design…', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
         { label: 'Open Sample House', click: () => send('sample') },
         { label: 'Open File…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
+        { label: 'Import Design File…', accelerator: 'Shift+CmdOrCtrl+O', click: () => send('importDesign') },
         { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
         { label: 'Export Copy As .fplan…', accelerator: 'Shift+CmdOrCtrl+S', click: () => send('saveAs') },
+        { label: 'Export Design File (.fpstudio)…', accelerator: 'Shift+CmdOrCtrl+E', click: () => send('exportDesign') },
         { type: 'separator' },
         { label: 'Export Render as PNG…', accelerator: 'CmdOrCtrl+E', click: () => send('exportPng') },
         { label: 'Export Render as SVG…', click: () => send('exportSvg') },
@@ -166,6 +168,33 @@ ipcMain.handle('file:save', async (_e, p, content, name) => {
   return p;
 });
 ipcMain.handle('file:saveAs', (_e, content, name) => saveAs(content, name));
+
+// Design files (.fpstudio): one file that rebuilds a design exactly on another computer (src/transfer.js).
+// Both sides only ever use paths the person picked in a system dialog.
+const DESIGN_EXT = 'fpstudio';
+const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+ipcMain.handle('file:exportDesign', async (_e, content, name) => {
+  if (typeof content !== 'string') return null;
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Export design file',
+    defaultPath: path.join(app.getPath('documents'), String(name || 'My house').replace(/[\\/:*?"<>|]/g, '-') + '.' + DESIGN_EXT),
+    filters: [{ name: 'Floorplan Studio design', extensions: [DESIGN_EXT] }]
+  });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, content);
+  return r.filePath;
+});
+ipcMain.handle('file:importDesign', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Import design file', properties: ['openFile'],
+    filters: [{ name: 'Floorplan Studio designs', extensions: [DESIGN_EXT, 'fplan', 'fpdesign', 'json'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0];
+  if (fs.statSync(p).size > MAX_IMPORT_BYTES) return { path: p, error: 'That file is too large to be a design (over 64 MB).' };
+  return { path: p, content: fs.readFileSync(p, 'utf8') };
+});
+ipcMain.handle('app:version', () => app.getVersion());
 
 ipcMain.handle('file:exportPng', async (_e, dataUrl, name) => {
   const r = await dialog.showSaveDialog(win, {
@@ -480,6 +509,38 @@ ipcMain.handle('claude:login', async () => {
 ipcMain.handle('claude:loginCancel', () => {
   if (loginChild) { loginChild.kill('SIGTERM'); return true; }
   return false;
+});
+
+// Install Claude Code on a computer that does not have it yet, with Anthropic's official installer
+// (the one-liners on claude.com/claude-code). It installs for this user only, into ~/.local/bin, which
+// resolveClaude() already looks in. The command is fixed here; nothing from the page reaches it.
+let installChild = null;
+ipcMain.handle('claude:install', async () => {
+  if (await resolveClaude()) return { ok: true, already: true };
+  if (installChild) return { ok: false, error: 'Claude Code is already being installed.' };
+  const PATH = await loginShellPath();
+  const cmd = isWin
+    ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex'] }
+    : { file: '/bin/bash', args: ['-c', 'curl -fsSL https://claude.ai/install.sh | bash'] };
+  const r = await new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(cmd.file, cmd.args, { cwd: os.homedir(), env: childEnv(PATH), windowsHide: true });
+    } catch (e) { resolve({ code: -1, out: '', err: 'Could not start the installer: ' + e.message }); return; }
+    installChild = child;
+    let out = '', err = '', done = false;
+    const finish = (x) => { if (done) return; done = true; clearTimeout(timer); installChild = null; resolve(x); };
+    const timer = setTimeout(() => { child.kill('SIGTERM'); finish({ code: -1, out, err: 'The installer timed out after 10 minutes.' }); }, 10 * 60 * 1000);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => finish({ code: -1, out, err: e.message }));
+    child.on('close', (code) => finish({ code, out, err }));
+    child.stdin.end();
+  });
+  shellPath = null; // the installer may have added a folder to PATH
+  if (r.code === 0 && await resolveClaude()) return { ok: true };
+  const tail = (r.err || r.out || '').trim().split(/\r?\n/).slice(-6).join('\n');
+  return { ok: false, error: 'Claude Code could not be installed' + (tail ? ':\n' + tail : '.') };
 });
 ipcMain.handle('app:openExternal', (_e, u) => {
   const safe = safeExternal(u);

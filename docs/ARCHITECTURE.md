@@ -49,6 +49,31 @@ flowchart LR
 - Autosave runs 1.2 s after the last change. Designs are written to a `.tmp` file and then renamed, so a crash cannot leave a half-written file.
 - File formats: `.fpdesign` (`{ kind, version: 1, meta, project }`) in the app's designs folder, and `.fplan` for Save As.
 
+### Design files for other computers (`.fpstudio`, `src/transfer.js`)
+
+One JSON file that rebuilds a design exactly elsewhere, with no Claude involved:
+
+```
+{ "format": "floorplan-studio-design", "formatVersion": 1,
+  "app": { "name": "Floorplan Studio", "version": "0.1.0" }, "exportedAt": "...", "name": "My house",
+  "summary": { "walls": 18, "rooms": 14, ... },        informative only
+  "view": { "fp.time": "14.75", "fp.detail": "2", ... }, 3D look: sun, detail, lens, FOV, size feel, eye height
+  "checksum": "sha256-<hex>",                            over JSON.stringify(project)
+  "project": { ... } }                                   the design exactly as stored
+```
+
+- Everything a design has lives in `project` (lot shape, walls, openings, rooms, surfaces, plants, fences, gates, furniture, irrigation, framing, electrical, plumbing, groups, style, roof, settings), so the file is the whole design.
+- Import refuses a file whose checksum does not match (damaged or edited) or whose `formatVersion` is newer than the app.
+- The importing app runs the same `normalize()` it runs on every load and compares the result with the file (key order ignored). Equal means an exact rebuild; otherwise the person is told the design came from a different version.
+- Imports are always added as a new design; nothing existing is replaced. `.fplan` and `.fpdesign` files import the same way (without a checksum).
+- Main-process handlers (`file:exportDesign`, `file:importDesign`) only read or write paths picked in a system dialog, and refuse files over 64 MB.
+- `test/transfer.test.js` covers the round trip, damaged and newer files, and older formats.
+
+### Claude set-up from the home screen (`src/claude-account.js`)
+
+- One shared state for the home screen and the chat: last `claude:status`, sign-in and install progress.
+- **Set up Claude** installs Claude Code if it is missing (`claude:install`: Anthropic's official installer, `install.sh` or `install.ps1` from claude.ai, a fixed command the page cannot change), then runs `claude auth login --claudeai` (`claude:login`), then re-checks the status. After that every Claude feature uses it.
+
 ## 4. Geometry (`src/geom.js`)
 
 Small, pure functions in metres:
@@ -114,7 +139,7 @@ claude -p --output-format json --tools '' --no-session-persistence --strict-mcp-
 
 ## 8. Known gaps
 
-- No automated tests, linting or CI.
+- Only design files have automated tests; no linting or CI.
 - `file:save` accepts a path from the page, and `settings:set` accepts any key; both should be validated in the main process.
 - No `setWindowOpenHandler` or `will-navigate` guard.
 - No overlap check for suggested furniture; single storey only.

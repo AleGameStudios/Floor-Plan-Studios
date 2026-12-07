@@ -328,6 +328,11 @@ body.no-electron .home-bar { padding-left: 20px; }
 .card-del svg { width: 16px; height: 16px; }
 .design:hover .card-del, .card-del:focus-visible, .card-del.armed { opacity: 1; }
 .card-del:hover, .card-del.armed { color: var(--danger); }
+.card-export { right: 42px; }
+.design:hover .card-export, .card-export:focus-visible { opacity: 1; }
+.card-export:hover { color: var(--accent); }
+.claude-pill { -webkit-app-region: no-drag; white-space: nowrap; }
+.claude-btn { gap: 6px; }
 .empty-designs { border: 1px dashed var(--border-strong); border-radius: 14px; padding: 36px; text-align: center; }
 .empty-title { font-weight: 600; margin-bottom: 4px; }
 .home-btn { color: var(--accent); }
