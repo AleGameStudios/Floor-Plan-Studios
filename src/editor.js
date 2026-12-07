@@ -6,7 +6,17 @@ window.FP = window.FP || {};
   const G = FP.geom, M = FP.model, C = FP.catalog;
   // Pools, quinchos and sports fields are items that sit in the landscape layer.
   const layerOf = (k, id) => (k === 'item' ? ((FP.catalog.items[(FP.model.find(FP.app.shownProject(), 'item', id) || {}).kind] || {}).layer || 'furniture') : LAYER_OF[k]);
-  const LAYER_OF = { wall: 'house', opening: 'house', room: 'house', item: 'furniture', area: 'landscape', plant: 'landscape', fence: 'landscape', gate: 'landscape' };
+  const LAYER_OF = { wall: 'house', opening: 'house', room: 'house', item: 'furniture', area: 'landscape', plant: 'landscape', fence: 'landscape', gate: 'landscape', sprinkler: 'irrigation', drip: 'irrigation', zone: 'irrigation', lot: 'house' };
+  // While the Irrigation tool is on, only irrigation parts and the well can be picked; at other times irrigation parts never are.
+  const irrOn = () => FP.app.state.tool === 'irrigation';
+  const IRR = () => FP.app.state.opts.irr;
+  function pickable(k, id) {
+    const irrKind = FP.irrigation.KINDS.has(k);
+    if (irrOn()) return irrKind || (k === 'item' && FP.irrigation.isWell(FP.model.find(FP.app.shownProject(), 'item', id)));
+    if (irrKind) return false;
+    const layer = FP.app.state.layers[layerOf(k, id)];
+    return !!layer && layer.visible && !layer.locked;
+  }
   const BASE_SCALE = 30; // px per metre shown as 100%
 
   let svg, sceneEl, overlayEl, defsEl, stage, hud;
@@ -53,7 +63,9 @@ window.FP = window.FP || {};
   /* ---------- drawing ---------- */
   function redraw() {
     const st = S();
-    sceneEl.innerHTML = FP.draw.scene(A().shownProject(), { mode: st.mode, theme: st.resolvedTheme, layers: visibleLayers(), dims: st.dims, noDefs: true });
+    const o = st.opts.irr;
+    const irrigation = irrOn() ? { active: true, fade: o.fade, coverage: o.coverage, dry: o.dry } : st.layers.irrigation.visible ? { active: false, fade: 1, coverage: o.coverage } : null;
+    sceneEl.innerHTML = FP.draw.scene(A().shownProject(), { mode: st.mode, theme: st.resolvedTheme, layers: visibleLayers(), dims: st.dims, noDefs: true, irrigation });
     drawOverlay();
   }
   function visibleLayers() {
@@ -74,7 +86,10 @@ window.FP = window.FP || {};
     const st = style('stroke:var(--accent);fill:' + (strong ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'none') + (strong ? '' : ';opacity:.7'));
     const e = M.find(p, sel.k, sel.id);
     if (!e) return '';
-    if (sel.k === 'room' || sel.k === 'area') return '<polygon points="' + ptsAttr(e.pts) + '" stroke-width="' + f(sw) + '"' + st + '/>';
+    if (sel.k === 'sprinkler') return '<circle cx="' + f(e.x) + '" cy="' + f(e.y) + '" r="' + f(0.3 + px(2)) + '" stroke-width="' + f(sw) + '"' + st + '/>';
+    if (sel.k === 'zone') { const h = 0.27 + px(2); return '<rect x="' + f(e.valve.x - h) + '" y="' + f(e.valve.y - h) + '" width="' + f(2 * h) + '" height="' + f(2 * h) + '" rx="' + f(px(3)) + '" stroke-width="' + f(sw) + '"' + st + '/>'; }
+    if (sel.k === 'drip') return '<' + (e.closed ? 'polygon' : 'polyline') + ' points="' + ptsAttr(e.pts) + '" stroke-width="' + f(px(strong ? 7 : 6)) + '"' + style('stroke:var(--accent);fill:none;opacity:' + (strong ? 0.45 : 0.3)) + '/>';
+    if (sel.k === 'room' || sel.k === 'area' || sel.k === 'lot') return '<polygon points="' + ptsAttr(e.pts) + '" stroke-width="' + f(sw) + '"' + st + '/>';
     if (sel.k === 'wall') {
       const v = M.wallVec(e), h = e.t / 2 + px(2);
       const Q = (d, k) => ({ x: v.a.x + v.ux * d + v.nx * k, y: v.a.y + v.uy * d + v.ny * k });
@@ -112,8 +127,10 @@ window.FP = window.FP || {};
     const hs = px(4.5);
     const sq = (x, y, i) => '<rect data-h="' + i + '" x="' + f(x - hs) + '" y="' + f(y - hs) + '" width="' + f(hs * 2) + '" height="' + f(hs * 2) + '" rx="' + f(px(1.5)) + '" stroke-width="' + f(px(1.5)) + '"' + style('fill:var(--panel);stroke:var(--accent);cursor:move') + '/>';
     if (sel.k === 'wall' || sel.k === 'fence') return sq(e.x1, e.y1, 1) + sq(e.x2, e.y2, 2);
-    if (sel.k === 'room' || sel.k === 'area') return e.pts.map((q, i) => sq(q.x, q.y, i)).join('');
+    if (sel.k === 'room' || sel.k === 'area' || sel.k === 'drip') return e.pts.map((q, i) => sq(q.x, q.y, i)).join('');
+    if (sel.k === 'lot') return e.pts.map((q, i) => (i === 0 ? '' : sq(q.x, q.y, i))).join(''); // corner 0 stays the plot's fixed (0,0) origin
     if (sel.k === 'plant') return sq(e.x + e.r, e.y, 'r');
+    if (sel.k === 'sprinkler') { const a = ((e.arc >= 360 ? 0 : e.dir + e.arc / 2) * Math.PI) / 180; return sq(e.x + Math.cos(a) * e.r, e.y + Math.sin(a) * e.r, 'r'); }
     return '';
   }
 
@@ -147,16 +164,29 @@ window.FP = window.FP || {};
     const st = S();
     if (st.preview) { overlayEl.innerHTML = previewOutlines(); updateHud(); return; }
     let s = marksSvg();
-    if (st.tool === 'select' && hover && !(st.sel && st.sel.id === hover.id) && !st.multi.some((r) => r.id === hover.id)) {
+    if ((st.tool === 'select' || (irrOn() && IRR().part !== 'drip')) && hover && !(st.sel && st.sel.id === hover.id) && !st.multi.some((r) => r.id === hover.id)) {
       const hg = M.groupOf(P(), hover);
       for (const r of hg ? hg.members : [hover]) s += outline(r, false);
     }
-    if (st.sel) s += outline(st.sel, true) + handles(st.sel);
+    if (st.sel) s += roofLines(st.sel) + outline(st.sel, true) + handles(st.sel);
     if (st.multi.length) s += multiOverlay();
     if (T.box) s += marqueeSvg();
     s += toolPreview();
     overlayEl.innerHTML = s;
     updateHud();
+  }
+
+  // The pitched roof over a selected room's building, dashed: its edge with the overhang, the ridge, hips and valleys.
+  function roofLines(sel) {
+    const p = P(), r = sel.k === 'room' && M.find(p, 'room', sel.id);
+    if (!r || !M.underRoof(r)) return '';
+    const grp = M.roofGroups(p).find((g) => g.rooms.includes(r)), plan = grp && M.roofPlan(p, grp);
+    if (!plan) return '';
+    const line = (a, b) => '<line x1="' + f(a.x) + '" y1="' + f(a.y) + '" x2="' + f(b.x) + '" y2="' + f(b.y) + '" stroke-width="' + f(px(1.25)) + '" stroke-dasharray="' + f(px(7)) + ' ' + f(px(4)) + '" pointer-events="none"' + style('stroke:var(--accent);opacity:.6') + '/>';
+    let s = '';
+    for (const e of plan.edges) s += line(e.a, e.b);
+    for (const [a, b] of M.roofRidges(plan)) s += line(a, b);
+    return s;
   }
 
   const escTxt = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -181,14 +211,13 @@ window.FP = window.FP || {};
   // What a box selects: left to right takes what lies fully inside; right to left takes anything it touches.
   // Anything in a group brings its whole group along.
   function marqueeRefs(box) {
-    const p = P(), L = S().layers;
+    const p = P();
     const x0 = Math.min(box.a.x, box.b.x), x1 = Math.max(box.a.x, box.b.x), y0 = Math.min(box.a.y, box.b.y), y1 = Math.max(box.a.y, box.b.y);
     const crossing = box.b.x < box.a.x;
     const out = new Map();
     for (const k of Object.keys(M.LISTS)) {
       for (const e of M.list(p, k)) {
-        const layer = L[layerOf(k, e.id)];
-        if (!layer || !layer.visible || layer.locked) continue;
+        if (!pickable(k, e.id)) continue;
         const b = M.refBox(p, { k, id: e.id });
         if (!b) continue;
         let hit;
@@ -256,6 +285,7 @@ window.FP = window.FP || {};
       s += label(g.c.x, g.c.y - 0.55 - px(8), FP.draw.fm(g.g.w) + ' m');
     }
     if (st.tool === 'item' && T.ghost) s += '<g opacity=".7">' + FP.draw.itemSvg(T.ghost) + '</g>';
+    if (st.tool === 'irrigation') s += irrPreview();
     if (st.tool === 'plant' && T.ghost) s += '<g opacity=".7">' + FP.draw.plantSvg(T.ghost, st.mode === 'render') + '</g>';
     if (st.tool === 'laser' && T.laser) s += laserSvg(T.laser, true);
     if (st.tool === 'zone' && T.a && T.b) {
@@ -283,7 +313,7 @@ window.FP = window.FP || {};
   function beamSegments(all) {
     const p = P(), segs = [];
     const poly = (pts) => pts.forEach((a, i) => segs.push([a, pts[(i + 1) % pts.length]]));
-    poly([{ x: 0, y: 0 }, { x: p.lot.w, y: 0 }, { x: p.lot.w, y: p.lot.h }, { x: 0, y: p.lot.h }]);
+    poly(p.lot.pts);
     for (const w of p.walls) {
       const v = M.wallVec(w), h = w.t / 2, Q = (d, k) => ({ x: v.a.x + v.ux * d + v.nx * k, y: v.a.y + v.uy * d + v.ny * k });
       poly([Q(0, -h), Q(v.L, -h), Q(v.L, h), Q(0, h)]);
@@ -316,7 +346,7 @@ window.FP = window.FP || {};
   // The gap through point c, sideways and up and down.
   function laserAt(c) {
     const p = P(), segs = beamSegments(S().opts.laserAll);
-    if (c.x < 0 || c.y < 0 || c.x > p.lot.w || c.y > p.lot.h) return null;
+    if (!G.pointInPoly(c, p.lot.pts)) return null;
     const g = (dx, dy) => { const d = beam(c, dx, dy, segs); return d == null ? 0 : d; };
     return { c: { x: c.x, y: c.y }, l: g(-1, 0), r: g(1, 0), u: g(0, -1), d: g(0, 1) };
   }
@@ -343,13 +373,10 @@ window.FP = window.FP || {};
 
   /* ---------- picking & snapping ---------- */
   function pick(e) {
-    const L = S().layers;
     for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
       if (!sceneEl.contains(el)) continue;
       const g = el.closest('[data-k]');
-      if (!g) continue;
-      const layer = L[layerOf(g.dataset.k, g.dataset.id)];
-      if (!layer || !layer.visible || layer.locked) continue;
+      if (!g || !pickable(g.dataset.k, g.dataset.id)) continue;
       return { k: g.dataset.k, id: g.dataset.id };
     }
     return null;
@@ -361,7 +388,7 @@ window.FP = window.FP || {};
     for (const fe of p.fences) if (fe.id !== opt.excludeFence) out.push({ x: fe.x1, y: fe.y1 }, { x: fe.x2, y: fe.y2 });
     for (const r of p.rooms) if (r.id !== opt.excludeShape) out.push(...r.pts);
     for (const a of p.areas) if (a.id !== opt.excludeShape) out.push(...a.pts);
-    out.push({ x: 0, y: 0 }, { x: p.lot.w, y: 0 }, { x: p.lot.w, y: p.lot.h }, { x: 0, y: p.lot.h });
+    out.push(...p.lot.pts);
     return out;
   }
 
@@ -479,6 +506,7 @@ window.FP = window.FP || {};
         A().select({ k: 'opening', id: o.id });
         return;
       }
+      case 'irrigation': return downIrrigation(e, w);
       case 'gate': {
         const gh = gateGhost(w);
         if (!gh) return A().toast('Click on a fence to place the gate.');
@@ -538,7 +566,7 @@ window.FP = window.FP || {};
     const cur = A().curRefs();
     // Shift-click (or Ctrl/Cmd-click) adds a thing to the selection or takes it out
     const onlyThis = cur.length === 1 && cur[0].id === (hit && hit.id);
-    if (hit && (e.ctrlKey || e.metaKey || (e.shiftKey && cur.length && !onlyThis))) {
+    if (hit && hit.k !== 'lot' && (e.ctrlKey || e.metaKey || (e.shiftKey && cur.length && !onlyThis))) {
       A().selectMany(cur.some((r) => r.id === hit.id) ? cur.filter((r) => r.id !== hit.id) : cur.concat([hit]));
       return;
     }
@@ -548,6 +576,7 @@ window.FP = window.FP || {};
       delete T.box;
       return;
     }
+    if (hit.k === 'lot') { A().select(hit); return; } // the plot reshapes only by its corner handles, not as a whole
     if (cur.length > 1 && cur.some((r) => r.id === hit.id)) return startMoveMany(cur, w, e);
     const grp = M.groupOf(P(), hit);
     if (grp) { A().selectMany(grp.members); return startMoveMany(grp.members, w, e); }
@@ -585,6 +614,7 @@ window.FP = window.FP || {};
       M.moveEnt(r.k, ent, dx, dy);
     }
     M.clampGates(p);
+    FP.irrigation.refit(p, d.mov.filter((r) => r.k === 'sprinkler').map((r) => M.find(p, 'sprinkler', r.id)).filter(Boolean));
     const fmt = FP.draw.fm;
     T.dragLabel = { x: (d.bb.x0 + d.bb.x1) / 2 + dx, y: d.bb.y0 + dy - px(6), text: (dx >= 0 ? '→ ' : '← ') + fmt(Math.abs(dx)) + ' m   ' + (dy >= 0 ? '↓ ' : '↑ ') + fmt(Math.abs(dy)) + ' m' };
     A().refresh();
@@ -666,10 +696,14 @@ window.FP = window.FP || {};
     const o = d.orig;
 
     if (d.type === 'move') {
-      if (d.sel.k === 'item' || d.sel.k === 'plant') {
+      if (d.sel.k === 'item' || d.sel.k === 'plant' || d.sel.k === 'sprinkler') {
         const step = mods.alt ? 0 : Math.min(0.05, S().snap || 0.01);
         ent.x = G.round(G.snap(o.x + dx, step)); ent.y = G.round(G.snap(o.y + dy, step));
-      } else if (d.sel.k === 'room' || d.sel.k === 'area') {
+        if (d.sel.k === 'sprinkler') FP.irrigation.refit(p, [ent]);
+      } else if (d.sel.k === 'zone') {
+        const step = mods.alt ? 0 : Math.min(0.05, S().snap || 0.01);
+        ent.valve = { x: G.round(G.snap(o.valve.x + dx, step)), y: G.round(G.snap(o.valve.y + dy, step)) };
+      } else if (d.sel.k === 'room' || d.sel.k === 'area' || d.sel.k === 'drip') {
         const ref = o.pts[0];
         const ox = G.snap(ref.x + dx, g) - ref.x, oy = G.snap(ref.y + dy, g) - ref.y;
         ent.pts = o.pts.map((q) => ({ x: G.round(q.x + ox), y: G.round(q.y + oy) }));
@@ -722,6 +756,14 @@ window.FP = window.FP || {};
         if (d.h === '1') { ent.x1 = G.round(q.x); ent.y1 = G.round(q.y); } else { ent.x2 = G.round(q.x); ent.y2 = G.round(q.y); }
         applyLinks(d.links, q.x - from.x, q.y - from.y);
         T.dragLabel = { x: (ent.x1 + ent.x2) / 2, y: (ent.y1 + ent.y2) / 2, text: FP.draw.fm(Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1)) + ' m long' };
+      } else if (d.sel.k === 'drip') {
+        const q = snapPoint(w, {});
+        ent.pts[+d.h] = { x: G.round(q.x), y: G.round(q.y) };
+      } else if (d.sel.k === 'sprinkler') {
+        const hd = C.irrigation.heads[ent.kind] || C.irrigation.heads.spray;
+        ent.r = G.round(Math.max(hd.rMin, Math.min(hd.rMax, Math.hypot(w.x - ent.x, w.y - ent.y))), 2);
+        FP.irrigation.refit(p, [ent]);
+        T.dragLabel = { x: ent.x, y: ent.y - 0.4, text: FP.draw.fm(ent.r) + ' m throw · ' + FP.irrigation.headFlow(ent).toFixed(1) + ' L/min' };
       } else if (d.sel.k === 'room' || d.sel.k === 'area') {
         const i = +d.h;
         const q = snapPoint(w, { excludeShape: ent.id });
@@ -734,6 +776,25 @@ window.FP = window.FP || {};
         } else {
           ent.pts[i] = { x: G.round(q.x), y: G.round(q.y) };
         }
+      } else if (d.sel.k === 'lot') {
+        // corner 0 is the plot's fixed origin, so it never moves; the other three reshape it. Still an axis
+        // rectangle beforehand: dragging one corner resizes it keeping that shape, like today's Width/Depth
+        // fields, pivoting on whichever corner is diagonally opposite — the usual room/area behaviour — except
+        // corner 0 itself is excluded from that pivoting, so it always stays put.
+        const i = +d.h, q = snapPoint(w, { excludeShape: ent.id });
+        const nx = Math.max(0, G.round(q.x)), ny = Math.max(0, G.round(q.y));
+        let pts;
+        if (G.isAxisRect(o.pts)) {
+          const c = o.pts[i];
+          pts = o.pts.map((v, j) => {
+            if (j === 0) return { x: 0, y: 0 };
+            if (j === i) return { x: nx, y: ny };
+            return { x: Math.abs(v.x - c.x) < 1e-6 ? nx : v.x, y: Math.abs(v.y - c.y) < 1e-6 ? ny : v.y };
+          });
+        } else {
+          pts = o.pts.map((v, j) => (j === i ? { x: nx, y: ny } : v));
+        }
+        if (G.area(pts) > 1) { ent.pts = pts; M.normalizeLot(p); } // keeps lot.w/h (the bounding box) in step live
       } else if (d.sel.k === 'plant') {
         ent.r = G.round(Math.max(0.15, Math.hypot(w.x - ent.x, w.y - ent.y)), 2);
       }
@@ -811,6 +872,138 @@ window.FP = window.FP || {};
     }
   }
 
+  /* irrigation tool: parts are select, spray, rotor, drip (a drip line), valve and well */
+  function setPart(part) {
+    IRR().part = part;
+    T = {};
+    hover = null;
+    FP.panels.updateTool();
+    drawOverlay();
+  }
+  const irrSnap = (w) => ({ x: G.round(G.snap(w.x, mods.alt ? 0 : 0.05)), y: G.round(G.snap(w.y, mods.alt ? 0 : 0.05)) });
+  // The zone new parts of this kind go into: the current one if it fits, else the newest zone of that kind, else a new zone.
+  function zoneFor(p, kind) {
+    const o = IRR();
+    let z = p.zones.find((q) => q.id === o.zone);
+    if (z && z.kind === kind) return z;
+    z = p.zones.slice().reverse().find((q) => q.kind === kind);
+    const made = !z;
+    if (made) z = FP.irrigation.addZone(p, kind);
+    if (o.zone !== z.id) A().toast((made ? 'New zone: ' : 'Now placing in ') + z.name + ' (' + C.irrigation.zoneKinds[kind].label.toLowerCase() + ').');
+    o.zone = z.id;
+    return z;
+  }
+  function downIrrigation(e, w) {
+    const o = IRR(), part = o.part;
+    if (part === 'select') return downSelect(e, w);
+    if (part === 'drip') {
+      if (!T.dpts) { T = { dpts: [snapPoint(w, {})] }; T.target = T.dpts[0]; drawOverlay(); return; }
+      const a = T.dpts[T.dpts.length - 1];
+      const q = T.dpts.length >= 3 && G.len(w, T.dpts[0]) < px(10) ? T.dpts[0] : orthoTarget(a, w);
+      if (q === T.dpts[0]) return finishDrip(true);
+      if (G.len(a, q) < 0.05) return;
+      T.dpts.push({ x: G.round(q.x), y: G.round(q.y) });
+      drawOverlay();
+      return;
+    }
+    // clicking a part that is already there picks it up instead of adding another
+    if (pick(e)) return downSelect(e, w);
+    const q = irrSnap(w), p = P();
+    if (part === 'spray' || part === 'rotor') {
+      const d = C.irrigation.heads[part];
+      let h = null;
+      A().mutate((pp) => {
+        const z = zoneFor(pp, part);
+        h = { id: M.uid('s'), zone: z.id, kind: part, x: q.x, y: q.y, r: o.r[part] || d.r, arc: 360, dir: 0, fit: true };
+        FP.irrigation.refit(pp, [h]);
+        pp.sprinklers.push(h);
+      });
+      const c = FP.irrigation.classifyPoint(P(), q.x, q.y);
+      if (c !== FP.irrigation.LAWN && c !== FP.irrigation.BED) A().toast('That spot is not lawn or a bed. Sprinklers belong in the planting.');
+      if (h) A().select({ k: 'sprinkler', id: h.id });
+      return;
+    }
+    if (part === 'valve') {
+      const z = p.zones.find((x) => x.id === o.zone) || p.zones[p.zones.length - 1];
+      if (!z) return A().toast('Add a zone first: place a sprinkler or a drip line, or use + Zone in the library.');
+      o.zone = z.id;
+      A().mutate((pp) => { const zz = M.find(pp, 'zone', z.id); if (zz) zz.valve = q; });
+      A().select({ k: 'zone', id: z.id });
+      return;
+    }
+    if (part === 'well') {
+      const wl = FP.irrigation.well(p);
+      if (wl) {
+        A().mutate((pp) => { const it = M.find(pp, 'item', wl.id); if (it) { it.x = q.x; it.y = q.y; } });
+        A().toast('Moved the well.');
+      } else {
+        const d = C.items.well, it = { id: M.uid('i'), kind: 'well', x: q.x, y: q.y, w: d.w, h: d.h, rot: 0, flow: C.irrigation.well.flow, pressure: C.irrigation.well.pressure };
+        A().mutate((pp) => pp.items.push(it));
+        A().toast('Well placed. Set its flow and pressure in the panel on the right.');
+      }
+      const id = FP.irrigation.well(P()).id;
+      IRR().part = 'select';
+      FP.panels.updateTool();
+      A().select({ k: 'item', id });
+    }
+  }
+  function finishDrip(closed) {
+    const pts = (T.dpts || []).slice();
+    T = {};
+    if (pts.length < 2) { drawOverlay(); return; }
+    let made = null;
+    A().mutate((p) => {
+      const z = zoneFor(p, 'drip');
+      made = { id: M.uid('d'), zone: z.id, pts, closed: closed && pts.length > 2 };
+      p.drips.push(made);
+    });
+    if (made) A().select({ k: 'drip', id: made.id });
+  }
+  function moveIrrigation(e, w) {
+    const o = IRR(), part = o.part;
+    T.irr = null;
+    if (part === 'select' || (part !== 'drip' && pick(e))) {
+      const h = pick(e);
+      if ((h && h.id) !== (hover && hover.id)) hover = h;
+    } else hover = null;
+    if (part === 'drip') {
+      if (T.dpts) T.target = T.dpts.length >= 3 && G.len(w, T.dpts[0]) < px(10) ? T.dpts[0] : orthoTarget(T.dpts[T.dpts.length - 1], w);
+      else snapPoint(w, {});
+    } else if (part === 'spray' || part === 'rotor') {
+      const q = irrSnap(w), d = C.irrigation.heads[part], h = { kind: part, x: q.x, y: q.y, r: o.r[part] || d.r, arc: 360, dir: 0 };
+      Object.assign(h, FP.irrigation.fitArc(P(), h));
+      T.irr = h;
+    } else if (part === 'valve' || part === 'well') {
+      T.irr = Object.assign({ kind: part }, irrSnap(w));
+    }
+    drawOverlay();
+  }
+  function irrPreview() {
+    const p = P(), o = IRR(), g = T.irr;
+    let s = '';
+    const zc = () => { const z = p.zones.find((q) => q.id === o.zone); return z ? z.color : C.irrigation.zoneColors[p.zones.length % C.irrigation.zoneColors.length]; };
+    if (T.dpts) {
+      const pts = T.target ? T.dpts.concat([T.target]) : T.dpts;
+      s += '<polyline points="' + ptsAttr(pts) + '" stroke-width="' + f(px(2)) + '" stroke-dasharray="' + f(px(5)) + ' ' + f(px(3)) + '"' + style('stroke:var(--accent);fill:none') + '/>';
+      s += '<circle cx="' + f(T.dpts[0].x) + '" cy="' + f(T.dpts[0].y) + '" r="' + f(px(5)) + '" stroke-width="' + f(px(1.5)) + '"' + style('stroke:var(--accent);fill:none') + '/>';
+      const len = FP.irrigation.polyLen(pts, false);
+      const last = pts[pts.length - 1];
+      s += label(last.x, last.y - px(12), FP.draw.fm(len) + ' m drip · ' + ((len * C.irrigation.drip.lph) / 60).toFixed(1) + ' L/min');
+    }
+    if (!g) return s;
+    if (g.kind === 'spray' || g.kind === 'rotor') {
+      const c = zc();
+      s += '<path d="' + FP.draw.sectorD(g) + '" fill="' + c + '" fill-opacity=".16" stroke="' + c + '" stroke-width="' + f(px(1.5)) + '" stroke-dasharray="' + f(px(5)) + ' ' + f(px(3)) + '"/>';
+      s += '<g opacity=".9" transform="translate(' + f(g.x) + ' ' + f(g.y) + ')">' + FP.draw.headSvg(g, c, '#ffffff') + '</g>';
+      s += label(g.x, g.y - g.r - px(8), FP.draw.fm(g.r) + ' m · ' + g.arc + '° · ' + FP.irrigation.headFlow(g).toFixed(1) + ' L/min');
+    } else if (g.kind === 'valve') {
+      s += '<rect x="' + f(g.x - 0.22) + '" y="' + f(g.y - 0.22) + '" width=".44" height=".44" rx=".07" opacity=".75" fill="' + zc() + '"/>';
+    } else if (g.kind === 'well') {
+      s += '<g opacity=".75" transform="translate(' + f(g.x) + ' ' + f(g.y) + ')">' + FP.draw.wellSvg(null, '#ffffff') + '</g>';
+    }
+    return s;
+  }
+
   function itemGhost(w) {
     const st = S();
     const d = C.items[st.opts.item];
@@ -869,6 +1062,7 @@ window.FP = window.FP || {};
       case 'measure': if (!T.a) snapPoint(w); break;
       case 'laser': T.laser = mods.alt ? null : laserAt(w); break;
       case 'zone': if (!T.a) snapPoint(w); break;
+      case 'irrigation': moveIrrigation(e, w); return;
     }
     drawOverlay();
   }
@@ -907,6 +1101,7 @@ window.FP = window.FP || {};
 
   function onDblClick(e) {
     const st = S();
+    if (st.tool === 'irrigation' && T.dpts) return finishDrip(false);
     if (st.tool === 'wall' || st.tool === 'fence') { T = {}; drawOverlay(); return; }
     if ((st.tool === 'room' || st.tool === 'area') && T.poly) return finishPoly();
     if (st.tool === 'select') {
@@ -932,12 +1127,19 @@ window.FP = window.FP || {};
     if (drag && drag.type === 'marquee') { drag = null; delete T.box; drawOverlay(); return true; }
     if (drag) return;
     const st = S();
+    if (st.tool === 'irrigation') {
+      if (T.dpts) { T = {}; drawOverlay(); return true; }
+      if (IRR().part !== 'select') { setPart('select'); return true; }
+      A().setTool('select');
+      return true;
+    }
     if (st.tool !== 'select' && Object.keys(T).length && !T.ghost && !T.op && !T.laser) { T = {}; drawOverlay(); return true; }
     if (st.tool !== 'select') { A().setTool('select'); return true; }
     return false;
   }
   function enter() {
     const st = S();
+    if (st.tool === 'irrigation' && T.dpts) { finishDrip(false); return true; }
     if ((st.tool === 'wall' || st.tool === 'fence') && T.pts) { T = {}; drawOverlay(); return true; }
     if ((st.tool === 'room' || st.tool === 'area') && T.poly) { finishPoly(); return true; }
     return false;
@@ -970,9 +1172,9 @@ window.FP = window.FP || {};
     svg.addEventListener('dblclick', onDblClick);
     svg.addEventListener('wheel', onWheel, { passive: false });
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
-    svg.addEventListener('pointerleave', () => { if (!drag) { hover = null; T.ghost = null; T.op = null; T.laser = null; drawOverlay(); } });
+    svg.addEventListener('pointerleave', () => { if (!drag) { hover = null; T.ghost = null; T.op = null; T.laser = null; T.irr = null; drawOverlay(); } });
     new ResizeObserver(() => applyView()).observe(stage);
   }
 
-  FP.editor = { selectAll, clearMarks, init, redraw, drawOverlay, applyView, zoomAt, zoomTo, fit, cancel, enter, setModifier, rotateGhost, resetTool, BASE_SCALE, view: V };
+  FP.editor = { setPart, selectAll, clearMarks, init, redraw, drawOverlay, applyView, zoomAt, zoomTo, fit, cancel, enter, setModifier, rotateGhost, resetTool, BASE_SCALE, view: V };
 })();

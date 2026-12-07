@@ -1,10 +1,11 @@
 // Floorplan Studio: Electron main process.
 // Owns windows, menus, file dialogs and the bridge to the local Claude Code CLI.
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeTheme, shell, safeStorage, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
+const { createCloud, readConfig } = require('./cloud');
 
 let win = null;
 let dirty = false;
@@ -130,6 +131,7 @@ ipcMain.on('prefs:bundled', (e) => {
 
 app.whenReady().then(() => {
   try { importBundledData(); } catch (e) { console.error('Could not import bundled designs:', e); }
+  initProfiles();
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });
@@ -183,12 +185,14 @@ ipcMain.handle('file:exportSvg', async (_e, svg, name) => {
 });
 
 /* ---------- design library: every design autosaves here ---------- */
+// Signed out (the Guest profile), designs are files in the app's data folder. Signed in with Google, they belong
+// to that account and live in Firebase, with a copy on this computer (cloud.js).
 const designsDir = () => path.join(app.getPath('userData'), 'designs');
 function designFile(id) {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(id))) throw new Error('Invalid design id');
   return path.join(designsDir(), id + '.fpdesign');
 }
-ipcMain.handle('designs:list', () => {
+function guestList() {
   let files = [];
   try { files = fs.readdirSync(designsDir()).filter((f) => f.endsWith('.fpdesign')); } catch (e) { return []; }
   const out = [];
@@ -199,21 +203,56 @@ ipcMain.handle('designs:list', () => {
     } catch (e) { /* skip unreadable file */ }
   }
   return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-});
-ipcMain.handle('designs:load', (_e, id) => {
+}
+function guestLoad(id) {
   try { return JSON.parse(fs.readFileSync(designFile(id), 'utf8')); } catch (e) { return null; }
-});
-ipcMain.handle('designs:save', (_e, id, payload) => {
+}
+function guestSave(id, payload) {
   fs.mkdirSync(designsDir(), { recursive: true });
   const f = designFile(id), tmp = f + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(payload));
   fs.renameSync(tmp, f);
   return true;
+}
+
+let cloud = null;
+const signedIn = () => !!(cloud && cloud.user());
+function initProfiles() {
+  // firebase.config.json next to the app (bundled into installers), or dropped into the app's data folder
+  const config = readConfig([process.env.FP_FIREBASE_CONFIG, path.join(app.getPath('userData'), 'firebase.config.json'), path.join(__dirname, 'firebase.config.json')]);
+  cloud = createCloud({
+    config, dir: app.getPath('userData'),
+    fetch: (url, init) => net.fetch(url, init), // Chromium's network stack: honours the system proxy
+    openExternal: (url) => shell.openExternal(url),
+    safeStorage, trash: (f) => shell.trashItem(f),
+    focus: () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (process.platform === 'darwin') app.focus({ steal: true }); },
+    onUser: (user, why) => { if (win) win.webContents.send('profile:changed', { user, why }); },
+    onSync: (st) => { if (win) win.webContents.send('profile:sync', st); }
+  });
+}
+
+ipcMain.handle('designs:list', () => (signedIn() ? cloud.list() : guestList()));
+ipcMain.handle('designs:load', (_e, id) => (signedIn() ? cloud.load(id) : guestLoad(id)));
+// The page says which profile a save is for ('guest' or an account id), so a save sent just as the profile
+// changes still lands in the profile it came from, never in the one just switched to.
+ipcMain.handle('designs:save', (_e, id, payload, profile) => {
+  const to = profile == null ? (cloud ? cloud.activeKey() : 'guest') : String(profile);
+  if (to === 'guest') return guestSave(id, payload);
+  if (!cloud || !cloud.knows(to)) throw new Error('Unknown profile');
+  return cloud.save(to, id, payload);
 });
 // Deleting moves the file to the Trash, so it can be recovered.
 ipcMain.handle('designs:delete', async (_e, id) => {
+  if (signedIn()) return cloud.remove(id);
   try { await shell.trashItem(designFile(id)); return true; } catch (e) { return false; }
 });
+
+ipcMain.handle('profile:status', () => ({ configured: !!(cloud && cloud.configured()), user: cloud ? cloud.user() : null, sync: cloud ? cloud.status() : { pending: 0, error: null } }));
+ipcMain.handle('profile:signIn', () => cloud.signIn().then((user) => ({ ok: true, user }), (e) => ({ ok: false, error: e.message })));
+ipcMain.handle('profile:cancel', () => { cloud.cancelSignIn(); return true; });
+ipcMain.handle('profile:signOut', () => { cloud.signOut(); return true; });
+ipcMain.handle('profile:guestList', () => guestList());
+ipcMain.handle('profile:copyFromGuest', (_e, ids) => (signedIn() ? cloud.copyIn(Array.isArray(ids) ? ids : [], guestLoad) : 0));
 
 ipcMain.handle('settings:get', () => readSettings());
 ipcMain.handle('settings:set', (_e, patch) => {

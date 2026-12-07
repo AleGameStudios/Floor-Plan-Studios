@@ -13,17 +13,23 @@ window.FP = window.FP || {};
   const state = {
     project: M.newProject('My house'),
     designId: null, placeholder: true, filePath: null, dirty: false,
+    // whose designs these are: 'guest' (this computer) or the signed-in Google account's id; account is its { uid, email, name }
+    profile: 'guest', account: null, profiles: { configured: false, sync: { pending: 0, error: null } },
     sel: null, multi: [], tool: 'select', mode: 'plan', dims: true,
     theme: store.get('fp.theme') || 'system', resolvedTheme: 'light',
     wheel: store.get('fp.wheel') || 'zoom',
     // snap step in metres for drawing and moving (0 = off); an app preference, not part of a design
     snap: (() => { const v = parseFloat(store.get('fp.snap')); return v >= 0 && v <= 1 ? v : 0.05; })(),
-    layers: { house: { visible: true, locked: false }, furniture: { visible: true, locked: false }, landscape: { visible: true, locked: false } },
+    // irrigation is always shown while its tool is on; visible here shows it with the other tools too
+    layers: { house: { visible: true, locked: false }, furniture: { visible: true, locked: false }, landscape: { visible: true, locked: false }, irrigation: { visible: false, locked: false } },
     opts: {
       itemSize: {}, // size to place a pool, field or other item at, per kind: [width, depth]
       wallT: 0.15, wallKind: 'auto', shape: 'rect', roomKind: 'bedroom', roomUse: 'indoor', roomWalls: true,
       material: 'concrete', plant: 'tree', fenceKind: 'large', fenceH: { large: 1.8, picket: 0.9 }, gateKind: 'garden', gateW: Object.fromEntries(Object.entries(FP.catalog.gates).map(([k, v]) => [k, v.w])), gateH: Object.fromEntries(Object.entries(FP.catalog.gates).map(([k, v]) => [k, v.h])), laserAll: false, item: 'sofa', itemRot: 0, doorType: 'door',
-      openW: { door: 0.9, sliding: 1.8, window: 1.2, opening: 1.5 }
+      openW: { door: 0.9, sliding: 1.8, window: 1.2, opening: 1.5 },
+      // Irrigation tool: the part being placed, the zone new parts go into, throw radius per head type,
+      // coverage sectors and dry spots on or off, and how visible the rest of the plan stays (0..1)
+      irr: { part: 'select', zone: null, r: { spray: 4, rotor: 9 }, coverage: true, dry: false, fade: 0.3 }
     },
     preview: null, previewShow: 'suggestion', claudeOpts: null
   };
@@ -50,7 +56,10 @@ window.FP = window.FP || {};
     const nameEl = $('projectName');
     if (document.activeElement !== nameEl) nameEl.value = p.name;
     const file = state.filePath ? state.filePath.split(/[\\/]/).pop() : null;
-    $('saveState').textContent = state.preview ? 'Previewing a suggestion' : state.placeholder ? '' : state.dirty ? 'Saving…' : 'Saved' + (file ? ' · ' + file : '');
+    // signed in: saved on this computer at once, then uploaded to the account
+    const cloud = state.profile === 'guest' ? '' : state.profiles.sync.error ? ' on this computer' : state.profiles.sync.pending ? ' · uploading' : '';
+    $('saveState').textContent = state.preview ? 'Previewing a suggestion' : state.placeholder ? '' : state.dirty ? 'Saving…' : 'Saved' + cloud + (file ? ' · ' + file : '');
+    $('saveState').title = state.profile !== 'guest' && state.profiles.sync.error ? state.profiles.sync.error : '';
     $('btnUndo').disabled = !undo.length || !!state.preview;
     $('btnRedo').disabled = !redo.length || !!state.preview;
     $('viewPlan').classList.toggle('active', state.mode === 'plan');
@@ -85,7 +94,7 @@ window.FP = window.FP || {};
   const lib = {
     list: () => (api ? api.designsList() : Promise.resolve(Object.values(readLocalLib()).map((d) => d.meta).sort((a, b) => b.updatedAt - a.updatedAt))),
     load: (id) => (api ? api.designsLoad(id) : Promise.resolve(readLocalLib()[id] || null)),
-    save: (id, payload) => { if (api) return api.designsSave(id, payload); const all = readLocalLib(); all[id] = payload; writeLocalLib(all); return Promise.resolve(true); },
+    save: (id, payload, profile) => { if (api) return api.designsSave(id, payload, profile); const all = readLocalLib(); all[id] = payload; writeLocalLib(all); return Promise.resolve(true); },
     remove: (id) => { if (api) return api.designsDelete(id); const all = readLocalLib(); delete all[id]; writeLocalLib(all); return Promise.resolve(true); }
   };
 
@@ -110,11 +119,11 @@ window.FP = window.FP || {};
   async function saveToLibrary() {
     clearTimeout(saveTimer);
     if (!state.designId || state.placeholder) return;
-    const id = state.designId;
+    const id = state.designId, profile = state.profile; // taken now: the profile may change while the thumbnail draws
     const snap = JSON.stringify(state.project), p = JSON.parse(snap);
     const s = M.stats(p);
     const meta = { id, name: p.name, updatedAt: Date.now(), indoor: s.indoor, covered: s.covered, rooms: p.rooms.length, thumb: await thumbnail(p) };
-    saving = lib.save(id, { kind: 'floorplan-design', version: 1, meta, project: p });
+    saving = lib.save(id, { kind: 'floorplan-design', version: 1, meta, project: p }, profile);
     try { await saving; } finally { saving = null; }
     if (id === state.designId && JSON.stringify(state.project) === snap) { state.dirty = false; if (api) api.setDirty(false); }
     updateChrome();
@@ -142,6 +151,49 @@ window.FP = window.FP || {};
     if (state.mode === '3d' && FP.view3d.isWalking()) FP.view3d.exitWalk();
     FP.home.show();
   }
+
+  /* ---------- profiles: Guest on this computer, or a Google account (see cloud.js) ---------- */
+  // The open design belongs to the profile it was opened in: switching saves it there, closes it and shows the
+  // new profile's designs.
+  async function setAccount(user, why) {
+    const key = user ? user.uid : 'guest';
+    state.account = user || null;
+    if (key !== state.profile) {
+      await flushSave();
+      if (state.mode === '3d' && FP.view3d.isWalking()) FP.view3d.exitWalk();
+      state.profile = key;
+      state.project = M.newProject('My house');
+      state.designId = null; state.placeholder = true; state.filePath = null; state.dirty = false;
+      state.sel = null; state.multi = []; state.preview = null;
+      undo.length = 0; redo.length = 0;
+      if (api) api.setDirty(false);
+      if (FP.chat) FP.chat.onDesignChange();
+      refresh();
+      FP.home.show();
+    } else if (FP.home.isOpen()) FP.home.show();
+    if (why) toast(why, 7000);
+  }
+  async function loadProfile() {
+    if (!api || !api.profileStatus) return;
+    try {
+      const st = await api.profileStatus();
+      state.profiles = { configured: !!st.configured, sync: st.sync || { pending: 0, error: null } };
+      await setAccount(st.user, null);
+    } catch (e) { /* stays Guest */ }
+  }
+  const profiles = {
+    available: () => !!(api && state.profiles.configured),
+    async signIn() {
+      await flushSave();
+      const r = await api.profileSignIn();
+      if (!r.ok && !/cancelled/i.test(r.error || '')) toast(r.error, 7000);
+      return r.ok;
+    },
+    cancel: () => api.profileCancel(),
+    async signOut() { await flushSave(); await api.profileSignOut(); },
+    guestDesigns: () => api.guestDesigns(),
+    copyFromGuest: (ids) => api.copyFromGuest(ids)
+  };
 
   function mutate(fn) {
     if (state.preview) { toast('Apply or discard the suggestion first.'); return; }
@@ -232,24 +284,42 @@ window.FP = window.FP || {};
     FP.editor.drawOverlay();
     if (state.mode === '3d') FP.view3d.syncSelection();
   }
-  const TOOLS_3D = ['select', 'hand', 'item', 'plant'];
-  const SITE_GROUP = 'Pools, quinchos & sports';
+  // Structure, Electrical and Water work in the 3D view only (systems3d.js)
+  const SYSTEMS = ['structure', 'electric', 'water'];
+  const TOOLS_3D = ['select', 'hand', 'item', 'plant'].concat(SYSTEMS);
   function setTool(t) {
     if (state.preview) return;
-    // "Pools & courts" is the furniture tool narrowed to its own library
+    // "Backyard" is the furniture tool narrowed to its own library: pools, quinchos, courts and the well
     if (t === 'site' || t === 'item') {
       const site = t === 'site', cur = FP.catalog.items[state.opts.item];
       state.site = site;
-      if (!cur || (cur.group === SITE_GROUP) !== site) state.opts.item = site ? 'pool' : 'sofa';
+      if (!cur || (cur.layer === 'landscape') !== site) state.opts.item = site ? 'pool' : 'sofa';
       t = 'item';
     }
     if (state.mode === '3d' && !TOOLS_3D.includes(t)) { setMode('plan'); toast('Switched to Plan to draw.'); }
+    // Irrigation parts can only be selected with the Irrigation tool, and it picks nothing but them and the well.
+    const wasIrr = state.tool === 'irrigation', isIrr = t === 'irrigation';
+    if (wasIrr !== isIrr) {
+      const keep = (r) => (FP.irrigation.KINDS.has(r.k) || (r.k === 'item' && FP.irrigation.isWell(M.find(state.project, 'item', r.id)))) === isIrr;
+      const refs = curRefs().filter(keep);
+      state.sel = null; state.multi = [];
+      if (refs.length > 1) state.multi = refs; else state.sel = refs[0] || null;
+      if (isIrr) { const z = state.project.zones; if (!z.some((q) => q.id === state.opts.irr.zone)) state.opts.irr.zone = z.length ? z[0].id : null; }
+      else state.opts.irr.part = 'select';
+      refresh();
+    }
+    // a system's parts are picked with its own tool only, and its tool shows the house in its own way
+    const sys = SYSTEMS.includes(t) || SYSTEMS.includes(state.tool);
+    if (sys && t !== state.tool) { state.sel = null; state.multi = []; }
     state.tool = t;
+    if (SYSTEMS.includes(t) && state.mode !== '3d') { setMode('3d'); if (state.mode !== '3d') state.tool = 'select'; }
     FP.editor.resetTool();
     FP.panels.updateTool();
+    if (sys) refresh();
   }
   function setMode(m) {
     if (m === state.mode) return;
+    if (m !== '3d' && SYSTEMS.includes(state.tool)) { state.tool = 'select'; state.sel = null; FP.editor.resetTool(); }
     if (m === '3d') {
       state.mode = '3d';
       if (!TOOLS_3D.includes(state.tool)) { state.tool = 'select'; FP.editor.resetTool(); }
@@ -301,7 +371,7 @@ window.FP = window.FP || {};
       return selectMany(made);
     }
     const s = state.sel;
-    if (!s || state.preview) return;
+    if (!s || state.preview || s.k === 'lot') return;
     const src = M.find(state.project, s.k, s.id);
     if (!src) return;
     const c = JSON.parse(JSON.stringify(src));
@@ -309,8 +379,12 @@ window.FP = window.FP || {};
     const d = 0.5;
     if (c.pts) c.pts = c.pts.map((q) => ({ x: q.x + d, y: q.y + d }));
     if (s.k === 'wall' || s.k === 'fence') { c.x1 += d; c.y1 += d; c.x2 += d; c.y2 += d; }
-    if (s.k === 'item' || s.k === 'plant') { c.x += d; c.y += d; }
+    if (s.k === 'item' || s.k === 'plant' || s.k === 'sprinkler') { c.x += d; c.y += d; }
+    if (s.k === 'zone') { c.valve = { x: c.valve.x + 0.45, y: c.valve.y }; c.name += ' copy'; c.color = FP.irrigation.nextColor(state.project); }
     if (s.k === 'opening' || s.k === 'gate') c.pos += c.w + 0.3;
+    // framing pieces, wiring devices and garden taps: the copy sits a step along (the inlet, heater and sewer are one each)
+    if (s.k === 'plumb' && c.kind !== 'tap') return;
+    if (s.k === 'member' || s.k === 'elec' || s.k === 'plumb') { if (!c.wall) { c.x += d; c.y += d; } else if (c.kind === 'h') c.y += 0.3; else c.pos += 0.4; }
     if (s.k === 'room') c.name = c.name + ' copy';
     mutate((p) => { M.list(p, s.k).push(c); if (s.k === 'opening') M.clampOpening(p, c); if (s.k === 'gate') M.clampGate(p, c); });
     select({ k: s.k, id: c.id });
@@ -328,6 +402,8 @@ window.FP = window.FP || {};
       return;
     }
     const s = state.sel;
+    // [ and ] turn a sprinkler's arc 15° at a time; it then keeps that arc instead of following the lawn
+    if (s && s.k === 'sprinkler') return mutate((p) => { const h = M.find(p, 'sprinkler', s.id); h.dir = (((h.dir + (deg > 0 ? 15 : -15)) % 360) + 360) % 360; h.fit = false; });
     if (!s || s.k !== 'item') return;
     mutate((p) => { const it = M.find(p, 'item', s.id); it.rot = (((it.rot || 0) + deg) % 360 + 360) % 360; });
   }
@@ -339,14 +415,20 @@ window.FP = window.FP || {};
       return;
     }
     const s = state.sel;
-    if (!s) return;
+    if (!s || s.k === 'lot') return; // the plot's corner 0 is fixed; it does not slide as a whole
     mutate((p) => {
       const e = M.find(p, s.k, s.id);
       if (!e) return;
       if (e.pts) e.pts = e.pts.map((q) => ({ x: G.round(q.x + dx), y: G.round(q.y + dy) }));
       else if (s.k === 'opening') { const v = M.wallVec(M.find(p, 'wall', e.wall)); e.pos += dx * v.ux + dy * v.uy; M.clampOpening(p, e); }
+      else if (s.k === 'member' || s.k === 'elec' || s.k === 'plumb') {
+        if (!e.wall) { e.x = G.round(e.x + dx); e.y = G.round(e.y + dy); }
+        else if (e.kind !== 'h') { const v = M.wallVec(M.find(p, 'wall', e.wall)); e.pos = G.round(Math.max(0, Math.min(v.L, e.pos + dx * v.ux + dy * v.uy))); }
+      }
       else if (s.k === 'gate') { const fe = M.find(p, 'fence', e.fence); if (fe) { const v = M.wallVec(fe); e.pos += dx * v.ux + dy * v.uy; M.clampGate(p, e); } }
       else if (s.k === 'fence') { e.x1 = G.round(e.x1 + dx); e.y1 = G.round(e.y1 + dy); e.x2 = G.round(e.x2 + dx); e.y2 = G.round(e.y2 + dy); }
+      else if (s.k === 'zone') e.valve = { x: G.round(e.valve.x + dx), y: G.round(e.valve.y + dy) };
+      else if (s.k === 'sprinkler') { e.x = G.round(e.x + dx); e.y = G.round(e.y + dy); FP.irrigation.refit(p, [e]); }
       else if (s.k === 'wall') {
         const vertical = Math.abs(e.x1 - e.x2) < 1e-6, horizontal = Math.abs(e.y1 - e.y2) < 1e-6;
         if (vertical || horizontal) {
@@ -493,6 +575,12 @@ window.FP = window.FP || {};
     toast('Saved ' + p.split(/[\\/]/).pop());
   }
 
+  // With the Irrigation tool on, exports show the irrigation plan over the faded design.
+  function exportIrrigation() {
+    const o = state.opts.irr;
+    if (state.tool === 'irrigation') return { active: false, fade: o.fade, coverage: o.coverage, dry: o.dry };
+    return state.layers.irrigation.visible ? { active: false, fade: 1, coverage: o.coverage } : null;
+  }
   async function exportPng() {
     if (state.mode === '3d') {
       const shot = FP.view3d.screenshot();
@@ -500,7 +588,7 @@ window.FP = window.FP || {};
       else download(state.project.name + ' 3D.png', await (await fetch(shot)).blob());
       return;
     }
-    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, pxPerM: 80 });
+    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, pxPerM: 80, irrigation: exportIrrigation() });
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     try {
       const img = new Image();
@@ -522,7 +610,7 @@ window.FP = window.FP || {};
     }
   }
   async function exportSvg() {
-    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims });
+    const svg = FP.draw.documentSvg(shownProject(), { mode: 'render', theme: 'light', dims: state.dims, irrigation: exportIrrigation() });
     if (api) { const p = await api.exportSvg(svg, state.project.name + ' render'); if (p) toast('Exported ' + p.split(/[\\/]/).pop()); }
     else download(state.project.name + ' render.svg', new Blob([svg], { type: 'image/svg+xml' }));
   }
@@ -583,7 +671,7 @@ window.FP = window.FP || {};
     }
   }
 
-  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', l: 'laser', z: 'zone', m: 'measure' };
+  const TOOL_KEYS = { v: 'select', h: 'hand', w: 'wall', r: 'room', d: 'door', n: 'window', f: 'item', a: 'area', t: 'plant', g: 'fence', j: 'gate', p: 'site', i: 'irrigation', l: 'laser', z: 'zone', m: 'measure', b: 'structure', e: 'electric', u: 'water' };
   function onKey(e) {
     if (e.key === 'Shift') FP.editor.setModifier('shift', true);
     if (e.key === 'Alt') FP.editor.setModifier('alt', true);
@@ -674,6 +762,10 @@ window.FP = window.FP || {};
     window.addEventListener('blur', () => { for (const m of ['shift', 'alt', 'space']) FP.editor.setModifier(m, false); });
     mq.addEventListener('change', () => { if (state.theme === 'system') applyTheme(); });
     if (api) api.onMenu(command);
+    if (api && api.onProfile) {
+      api.onProfile((d) => setAccount(d && d.user, d && d.why));
+      api.onSync((st) => { state.profiles.sync = st || { pending: 0, error: null }; updateChrome(); if (FP.home.isOpen()) FP.home.syncChanged(); });
+    }
 
     FP.editor.init();
     FP.panels.buildRail();
@@ -685,7 +777,8 @@ window.FP = window.FP || {};
     document.addEventListener('drop', (e) => e.preventDefault());
 
     refresh();
-    migrateOldAutosave().then(() => FP.home.show());
+    // an old autosave belongs to this computer, so it is moved in as Guest before a signed-in account takes over
+    migrateOldAutosave().then(loadProfile).then(() => { if (!FP.home.isOpen()) FP.home.show(); });
   }
 
   // Earlier builds kept one autosaved project in localStorage; move it into the library once.
@@ -701,9 +794,9 @@ window.FP = window.FP || {};
   FP.app = {
     state, shownProject, refresh, mutate, beginChange, endChange, select, setTool, setMode, setWheel, setSnap,
     selectMany, curRefs, isGroupSel, groupSelection, ungroupSelection,
-    duplicate, rotateSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
+    duplicate, rotateSelection, deleteSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
     listDesigns: () => lib.list(), loadDesignProject: async (id) => { const d = await lib.load(id); return d && d.project ? M.normalize(JSON.parse(JSON.stringify(d.project))) : null; }, openDesign, deleteDesign, goHome, walkThrough, flushSave,
-    hasOpenDesign: () => !state.placeholder
+    hasOpenDesign: () => !state.placeholder, profiles
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

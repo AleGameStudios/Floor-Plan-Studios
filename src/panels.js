@@ -29,13 +29,18 @@ window.FP = window.FP || {};
     { id: 'plant', icon: 'plant', key: 'T', name: 'Plants', label: 'Trees and plants' },
     { id: 'fence', icon: 'fence', key: 'G', name: 'Fences', label: 'Fences (large and white picket)' },
     { id: 'gate', icon: 'gate', key: 'J', name: 'Gates', label: 'Gates: click on a fence to place one' },
+    { id: 'irrigation', icon: 'drop', key: 'I', name: 'Irrigation', label: 'Irrigation: well, zones, sprinklers and drip lines' },
+    'Build (3D)',
+    { id: 'structure', icon: 'frame', key: 'B', name: 'Structure', label: 'Structure: the wood or steel frame of the walls and roof' },
+    { id: 'electric', icon: 'bolt', key: 'E', name: 'Electrical', label: 'Electrical: panel, outlets, switches, lights and their cables' },
+    { id: 'water', icon: 'pipe', key: 'U', name: 'Water', label: 'Water: inlet, heater, supply pipes and drains' },
     'Measure',
     { id: 'measure', icon: 'measure', key: 'M', name: 'Distance', label: 'Measure the distance between two points' },
     { id: 'laser', icon: 'laser', key: 'L', name: 'Laser gap', label: 'Laser measure: how wide is this space?' },
     { id: 'zone', icon: 'zone', key: 'Z', name: 'Area', label: 'Measure an area (drag a rectangle)' }
   ];
-  const KIND_LABEL = { wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object' };
-  const KIND_ICON = { wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item' };
+  const KIND_LABEL = { member: 'Framing piece', elec: 'Electrical device', plumb: 'Plumbing part', wall: 'Wall', opening: 'Opening', room: 'Room', area: 'Ground surface', plant: 'Plant', fence: 'Fence', gate: 'Gate', item: 'Object', sprinkler: 'Sprinkler', drip: 'Drip line', zone: 'Zone', lot: 'Lot' };
+  const KIND_ICON = { member: 'frame', elec: 'bolt', plumb: 'pipe', wall: 'wall', opening: 'door', room: 'room', area: 'area', plant: 'plant', fence: 'fence', gate: 'gate', item: 'item', sprinkler: 'sprinkler', drip: 'drip', zone: 'valve', well: 'drop', lot: 'house' };
 
   /* ---------- small DOM helpers ---------- */
   function el(tag, attrs, ...kids) {
@@ -190,6 +195,12 @@ window.FP = window.FP || {};
       case 'measure':
         bar.append(el('span', { class: 'title' }, 'Measure'), hint('Drag between two points · Shift for any angle'));
         break;
+      case 'irrigation':
+        FP.irrigationPanel.bar(bar);
+        break;
+      case 'structure': case 'electric': case 'water':
+        FP.systemsPanel.bar(bar, st.tool);
+        break;
       case 'select':
         bar.append(el('span', { class: 'title' }, 'Select'), hint('Click a thing · drag a box to select many (left to right: fully inside, right to left: touching) · Shift-click adds · Ctrl+G groups · Space or H to pan'));
         break;
@@ -239,7 +250,8 @@ window.FP = window.FP || {};
     const hint = (t) => el('span', { class: 'hint' }, t);
     if (V.isWalking()) {
       bar.append(el('span', { class: 'title' }, 'Walking'),
-        hint(V.isLocked() ? 'WASD · mouse · Shift run · F full screen · Esc' : 'Click to look · Esc to stop'),
+        hint(V.isLocked() ? 'WASD · mouse · Shift run · F full screen · Esc' + (A().shownProject().zones.length ? ' · R sprinklers · N next zone' : '') : 'Click to look · Esc to stop'),
+        ...(FP.irrigation3d.control() || []),
         el('select', { 'aria-label': 'Lens', title: 'Wide shows more of the room without stretched edges', onchange: (e) => { V.setLens(e.target.value); updateTool(); e.target.blur(); } },
           opt([['wide', 'Wide lens'], ['normal', 'Normal lens']], V.lens())),
         fovControl(),
@@ -256,19 +268,22 @@ window.FP = window.FP || {};
       timeControl(),
       detailControl(),
       lbl(el('input', { type: 'checkbox', checked: V.roofShown(), onchange: (e) => V.setRoof(e.target.checked) }), 'Roof'),
+      ...(FP.irrigation3d.control() || []),
       el('button', { class: 'btn', onclick: () => { A().select(null); showTab('inspector'); update(true); requestAnimationFrame(() => { const s = document.getElementById('styleSection'); if (s) s.scrollIntoView({ block: 'start' }); }); } }, 'Style & roof'),
       hint('Drag to orbit · right-drag to pan · scroll to zoom · drag furniture, doors and windows'));
   }
 
   function buildDrawer() {
     const st = S(), d = $('drawer');
-    const show = st.tool === 'item' || st.tool === 'plant' || st.tool === 'area' || st.tool === 'fence' || st.tool === 'gate';
+    const show = st.tool === 'item' || st.tool === 'plant' || st.tool === 'area' || st.tool === 'fence' || st.tool === 'gate' || st.tool === 'irrigation';
     d.hidden = !show;
     if (!show) return;
     d.innerHTML = '';
-    if (st.tool === 'item') {
+    if (st.tool === 'irrigation') {
+      FP.irrigationPanel.drawer(d);
+    } else if (st.tool === 'item') {
       const groups = {};
-      for (const [k, v] of Object.entries(C.items)) if ((v.group === 'Pools, quinchos & sports') === !!st.site) (groups[v.group] = groups[v.group] || []).push([k, v]);
+      for (const [k, v] of Object.entries(C.items)) if ((v.layer === 'landscape') === !!st.site) (groups[v.group] = groups[v.group] || []).push([k, v]);
       for (const [g, list] of Object.entries(groups)) {
         d.append(el('h3', {}, g));
         d.append(el('div', { class: 'lib' }, list.map(([k, v]) => {
@@ -328,6 +343,8 @@ window.FP = window.FP || {};
 
   function update(force) {
     const body = $('sideBody');
+    // the irrigation bar and library list the zones: rebuild them when zones come and go
+    if (S().tool === 'irrigation' && !S().preview) FP.irrigationPanel.sync();
     if (!force && sideTab === 'inspector' && body.contains(document.activeElement) && document.activeElement !== body) return;
     body.innerHTML = '';
     if (sideTab === 'inspector') body.append(inspector());
@@ -346,7 +363,17 @@ window.FP = window.FP || {};
     if (st.multi.length > 1) return multiInspector();
     const sel = st.sel;
     const e = sel && M.find(p, sel.k, sel.id);
+    // the Irrigation tool has its own panels: the whole system, a zone, a sprinkler, a drip line, the well
+    if (st.tool === 'irrigation' || (sel && FP.irrigation.KINDS.has(sel.k))) { const v = FP.irrigationPanel.inspector(sel, e); if (v) return v; }
+    // so do Structure, Electrical and Water (systems-panel.js)
+    { const v = FP.systemsPanel.inspector(st, sel, e); if (v) return v; }
     if (!e) return projectInspector();
+
+    if (sel.k === 'lot') {
+      wrap.append(head('lot', 'Lot', fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(M.lotArea(p))));
+      wrap.append(...lotFields(true));
+      return wrap;
+    }
 
     const del = btn('Delete', () => { edit((q) => M.remove(q, sel.k, sel.id)); A().select(null); }, 'danger', 'trash');
     const dup = btn('Duplicate', () => A().duplicate(), '', 'copy');
@@ -362,6 +389,7 @@ window.FP = window.FP || {};
           e.kind = v;
         }))),
         field('Roof', selectInput(e.use, pairs(C.uses), (v) => edit(() => { e.use = v; }))),
+        ...(e.use === 'covered' ? [field('Roofed by', selectInput(e.cover === 'house' ? 'house' : 'own', [['own', 'Its own flat roof'], ['house', 'The house roof']], (v) => edit(() => { if (v === 'house') e.cover = 'house'; else delete e.cover; })))] : []),
         field('Floor', selectInput(e.floor, pairs(C.floors), (v) => edit(() => { if ((C.floors[v] || {}).wood !== (C.floors[e.floor] || {}).wood) e.floorColor = null; e.floor = v; }))),
         block('Floor colour', swatchInput(e.floorColor, (C.floors[e.floor] || {}).wood ? C.palettes.wood : C.palettes.floor, (c) => edit(() => { e.floorColor = c; }), 'Standard for this floor'))
       );
@@ -379,9 +407,16 @@ window.FP = window.FP || {};
         const b = G.bbox(e.pts);
         wrap.append(field('To wall centres', el('span', { class: 'ro', style: 'color:var(--muted)' }, fm(b.w) + ' × ' + fm(b.h) + ' m')));
       }
+      if (M.underRoof(e)) {
+        const grp = M.roofGroups(P()).find((g) => g.rooms.includes(e)), rf = grp && ridgeFields(P(), grp, 'Roof of this building');
+        if (rf) wrap.append(rf);
+      }
+      if (e.use === 'covered') wrap.append(el('p', { class: 'note', style: 'margin:4px 0 0' }, e.cover === 'house'
+        ? 'The roof of the house it touches reaches over it, on columns along its open sides. On its own it gets a roof like the house.'
+        : 'Choose The house roof to have the house roof reach over it instead of a flat roof of its own.'));
       wrap.append(el('div', { class: 'actions' },
         btn('Add walls around', () => edit((q) => { const made = M.addPolyWalls(q, e.pts, S().opts.wallT, 'interior'); for (const m of made) m.kind = M.classifyWall(q, m); }), '', 'wall'),
-        e.use === 'indoor' ? btn('Select whole house', () => { const r = M.houseRefs(P(), e.id); if (r) A().selectMany(r); }, '', 'group') : null,
+        M.underRoof(e) ? btn('Select whole house', () => { const r = M.houseRefs(P(), e.id); if (r) A().selectMany(r); }, '', 'group') : null,
         dup, del));
       wrap.append(el('p', { class: 'note', style: 'margin-top:14px' }, 'Sizes are measured inside the walls. Changing width or depth moves the right or bottom wall, like dragging it; the room on the other side gets smaller.'));
     } else if (sel.k === 'wall') {
@@ -434,6 +469,7 @@ window.FP = window.FP || {};
         field('Depth', numInput(size.h, (v) => edit(() => { e.pts = G.rectPts(size.x, size.y, size.w, Math.max(0.2, v)); })))));
       wrap.append(field('Area', el('span', { class: 'ro' }, m2(G.area(e.pts)))));
       wrap.append(el('div', { class: 'actions' },
+        e.material === 'hedge' || e.material === 'mulch' ? FP.irrigationPanel.dripButton(e) : null,
         btn('Send to back', () => edit((q) => { q.areas = [e].concat(q.areas.filter((a) => a !== e)); }), ''),
         btn('Bring to front', () => edit((q) => { q.areas = q.areas.filter((a) => a !== e).concat([e]); }), ''),
         dup, del));
@@ -489,6 +525,10 @@ window.FP = window.FP || {};
         field('Rotation', selectInput(e.rot || 0, [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']].concat([0, 90, 180, 270].includes(e.rot || 0) ? [] : [[e.rot, e.rot + '°']]), (v) => edit(() => { e.rot = +v; }))),
         el('div', { class: 'row2' }, field('X', numInput(e.x, (v) => edit(() => { e.x = v; }))), field('Y', numInput(e.y, (v) => edit(() => { e.y = v; }))))
       );
+      if (d.lift) {
+        wrap.append(field(d.lift.label, numInput(M.itemElev(e), (v) => edit(() => { e.elev = Math.max(0, Math.min(d.lift.max, v)); }))), el('p', { class: 'note', style: 'margin:0 0 6px' }, d.lift.note));
+      }
+      if (e.kind === 'well') wrap.append(FP.irrigationPanel.wellFields(e));
       wrap.append(el('div', { class: 'actions' }, btn('Rotate', () => A().rotateSelection(90), '', 'rotate'), dup, del));
     }
     const grp = M.groupOf(p, sel);
@@ -497,8 +537,8 @@ window.FP = window.FP || {};
   }
 
   // Several things selected: move, turn, copy, delete or group them as one.
-  const SING = { wall: 'wall', opening: 'door or window', room: 'room', area: 'surface', plant: 'plant', fence: 'fence', gate: 'gate', item: 'furniture piece' };
-  const PLUR = { wall: 'walls', opening: 'doors and windows', room: 'rooms', area: 'surfaces', plant: 'plants', fence: 'fences', gate: 'gates', item: 'furniture pieces' };
+  const SING = { member: 'framing piece', elec: 'electrical device', plumb: 'plumbing part', wall: 'wall', opening: 'door or window', room: 'room', area: 'surface', plant: 'plant', fence: 'fence', gate: 'gate', item: 'furniture piece', sprinkler: 'sprinkler', drip: 'drip line', zone: 'valve' };
+  const PLUR = { member: 'framing pieces', elec: 'electrical devices', plumb: 'plumbing parts', wall: 'walls', opening: 'doors and windows', room: 'rooms', area: 'surfaces', plant: 'plants', fence: 'fences', gate: 'gates', item: 'furniture pieces', sprinkler: 'sprinklers', drip: 'drip lines', zone: 'valves' };
   function multiInspector() {
     const st = S(), p = P(), refs = st.multi, wrap = el('div');
     const g = A().isGroupSel();
@@ -506,6 +546,7 @@ window.FP = window.FP || {};
     for (const r of refs) counts[r.k] = (counts[r.k] || 0) + 1;
     wrap.append(head('house', g ? g.name : refs.length + ' things selected', Object.entries(counts).map(([k, n]) => n + ' ' + (n === 1 ? SING[k] : PLUR[k])).join(' · ')));
     if (g) wrap.append(field('Group name', textInput(g.name, (v) => edit(() => { g.name = v || 'Group'; }))));
+    if (refs.some((r) => r.k === 'sprinkler' || r.k === 'drip')) wrap.append(FP.irrigationPanel.multiZone(refs));
     const mov = refs.filter((r) => M.MOVABLE.includes(r.k));
     const b = M.selBox(p, mov.length ? mov : refs), c = M.selBox(p, mov.some((r) => r.k === 'wall') ? mov.filter((r) => r.k === 'wall') : mov.length ? mov : refs, true);
     if (b && c) {
@@ -577,7 +618,67 @@ window.FP = window.FP || {};
           field('Overhang', numInput(R.overhang, (v) => edit(() => { R.overhang = Math.max(0, Math.min(2, v)); }), { step: 0.1 }))),
       el('p', { class: 'note', style: 'margin:0' }, flatRoof
         ? 'Roof height is the wall height plus the slab' + (R.type === 'parapet' ? ' and a ' + fm(M.PARAPET) + ' m parapet' : '') + '. Change either one and the other follows.'
-        : 'Roof height is the ridge. It follows the wall height, the pitch and the house width; type a roof height and the walls adjust to match.'));
+        : 'Roof height is the ridge of the main house. It follows the wall height, the pitch and where the ridge sits; type a roof height and the walls adjust to match.'));
+    if (!flatRoof) {
+      const groups = M.roofGroups(p);
+      groups.forEach((g, i) => box.append(ridgeFields(p, g, groups.length > 1 ? (i === 0 ? 'Main house' : 'Building ' + (i + 1)) + ' · ' + fm(g.bounds.w) + ' × ' + fm(g.bounds.h) + ' m' : 'Ridge')));
+    }
+    box.append(el('p', { class: 'note', style: 'margin:8px 0 0' }, 'A gallery, porch or carport can sit under the house roof: select it and set Roofed by to The house roof.'));
+    return box;
+  }
+
+  // Where one building's ridge runs and where it sits across the roof (see M.roofPlan). Slopes are measured flat,
+  // from the wall line to the ridge, so a 10 m and a 15 m side make a 25 m wide roof.
+  // The inspector is not rebuilt while one of its fields has focus, so every change reads the building as it is
+  // now rather than as it was when these fields were drawn; a new direction redraws them (the labels change).
+  function ridgeFields(p, grp, title) {
+    const R = p.settings.roof;
+    if (R.type === 'flat' || R.type === 'parapet') return null;
+    const plan = M.roofPlan(p, grp), sh = grp.shape, ids = grp.rooms.map((r) => r.id);
+    const live = (q) => M.roofGroups(q).find((g) => g.rooms.some((r) => ids.includes(r.id))) || null;
+    const set = (patch, redraw) => {
+      edit((q) => {
+        const g = live(q);
+        if (g) M.setRoofShape(q, g.rooms.map((r) => r.id), Object.assign({}, g.shape, typeof patch === 'function' ? patch(M.roofPlan(q, g)) : patch));
+      });
+      if (redraw) update(true);
+    };
+    const box = el('div', { style: 'margin-top:12px' });
+    if (title) box.append(el('div', { class: 'sec-title' }, title));
+    const autoX = grp.bounds.w >= grp.bounds.h;
+    // straight eaves round the whole building, or eaves that step in and out with its walls
+    box.append(field('Roof edge', selectInput(sh.fit, [['box', 'Straight, round the whole house'], ['walls', 'Follows the walls']], (v) => set({ fit: v }, true))));
+    if (sh.fit === 'walls') box.append(el('p', { class: 'note', style: 'margin:0 0 8px' }, plan.fit === 'walls'
+      ? 'Where a wall steps back, the roof stops at it. The roof keeps its slope, so that eave sits a little higher, with wall up to it.'
+      : 'This building has angled walls, so its roof covers the whole rectangle around it.'));
+    if (R.type === 'shed') {
+      const cur = sh.dir === 'auto' && sh.high === 'start' ? 'auto' : plan.alongX ? (sh.high === 'end' ? 'bottom' : 'top') : (sh.high === 'end' ? 'right' : 'left');
+      box.append(field('High side', selectInput(cur, [['auto', 'Auto (' + (autoX ? 'top' : 'left') + ')'], ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']],
+        (v) => set(v === 'auto' ? { dir: 'auto', high: 'start' } : { dir: v === 'top' || v === 'bottom' ? 'x' : 'y', high: v === 'top' || v === 'left' ? 'start' : 'end' }, true))),
+      el('p', { class: 'note', style: 'margin:0' }, 'The roof falls ' + fm(plan.span) + ' m across, from the high side down to the eave on the other side.'));
+      return box;
+    }
+    const word = R.type === 'butterfly' ? 'valley' : 'ridge';
+    box.append(field(R.type === 'butterfly' ? 'Valley runs' : 'Ridge runs', selectInput(sh.dir, [['auto', 'Along the longer side (' + (autoX ? 'left to right' : 'top to bottom') + ')'], ['x', 'Left to right'], ['y', 'Top to bottom']],
+      (v) => set({ dir: v, ridge: 0.5, high: 'start' }, true))));
+    const [la, lb] = plan.alongX ? ['Top slope', 'Bottom slope'] : ['Left slope', 'Right slope'];
+    const deg = (t) => ((Math.atan(t) * 180) / Math.PI).toFixed(1) + '°';
+    const noteText = (pl, s) => 'Each slope is measured flat, from the wall line to the ' + word + '; together they span the ' + fm(pl.span) + ' m width. ' +
+      (Math.abs(s.ridge - 0.5) > 1e-3 ? 'The eaves stay level, so the longer side is flatter: ' + deg(pl.tA) + ' on the ' + la.toLowerCase() + ', ' + deg(pl.tB) + ' on the ' + lb.toLowerCase() + '. The pitch you set is the steeper side.' : 'Type a length to move the ' + word + ' off centre.');
+    const note = el('p', { class: 'note', style: 'margin:0' }, noteText(plan, sh));
+    const centre = el('div', { class: 'actions', hidden: Math.abs(sh.ridge - 0.5) <= 1e-3 }, btn('Centre the ' + word, () => set({ ridge: 0.5 }, true)));
+    // typing one slope sets the other: show it straight away, without redrawing the field being typed in
+    const setRun = (v, sideA) => {
+      set((pl) => ({ ridge: Math.max(0.05, Math.min(0.95, (sideA ? v : pl.span - v) / pl.span)) }));
+      const g = live(P());
+      if (!g) return;
+      const pl = M.roofPlan(P(), g);
+      inA.value = +pl.runA.toFixed(2); inB.value = +pl.runB.toFixed(2);
+      note.textContent = noteText(pl, g.shape);
+      centre.hidden = Math.abs(g.shape.ridge - 0.5) <= 1e-3;
+    };
+    const inA = numInput(plan.runA, (v) => setRun(v, true), { step: 0.1 }), inB = numInput(plan.runB, (v) => setRun(v, false), { step: 0.1 });
+    box.append(el('div', { class: 'row2' }, field(la, inA), field(lb, inB)), note, centre);
     return box;
   }
 
@@ -598,16 +699,44 @@ window.FP = window.FP || {};
         'that much larger, while every measurement stays exact. Use 1.0× to see true eye level. The wide lens shows more of the room without stretching the edges. F goes full screen.'));
   }
 
+  // The plot's size: a plain rectangle (Width/Depth, as always) unless it has been dragged into an irregular
+  // quadrilateral, when it shows each side's length instead (read-only: drag a corner in the plan to change them)
+  // plus a way back to a rectangle. Shared by the project panel and by selecting the plot itself in the plan.
+  // selected: true when shown because the plot itself is selected (its corner handles are already showing in the
+  // plan) — then there is no need to offer a way to select it. False in the general project panel, where the plot's
+  // own dashed boundary can be hard to find (hidden under a wall, fence or paving flush with it), so a button
+  // selects it directly instead of asking the user to hunt for and click a thin line.
+  function lotFields(selected) {
+    const p = P(), rect = G.isAxisRect(p.lot.pts);
+    const setRect = (w, h) => edit((q) => { q.lot.pts = G.rectPts(0, 0, w, h); M.normalizeLot(q); });
+    const out = [];
+    if (rect) {
+      out.push(el('div', { class: 'row2' },
+        field('Lot width', numInput(p.lot.w, (v) => setRect(Math.max(5, v), p.lot.h), { step: 0.5 })),
+        field('Lot depth', numInput(p.lot.h, (v) => setRect(p.lot.w, Math.max(5, v)), { step: 0.5 }))));
+    } else {
+      const pts = p.lot.pts, side = (i) => fm(G.len(pts[i], pts[(i + 1) % 4])) + ' m';
+      out.push(el('div', { class: 'row2' },
+        field('North side', el('span', { class: 'ro' }, side(0))), field('East side', el('span', { class: 'ro' }, side(1)))),
+        el('div', { class: 'row2' },
+          field('South side', el('span', { class: 'ro' }, side(2))), field('West side', el('span', { class: 'ro' }, side(3)))),
+        el('div', { class: 'actions' }, btn('Reset to a rectangle', () => setRect(p.lot.w, p.lot.h), '', null)));
+    }
+    if (!selected) out.push(el('div', { class: 'actions' }, btn('Show its corners to drag', () => A().select({ k: 'lot', id: 'lot' }), '', 'frame')));
+    out.push(el('p', { class: 'note', style: 'margin:6px 0 0' },
+      rect ? 'Drag a corner of the plot in the plan to make it an irregular quadrilateral instead; its near (north-west) corner stays put.'
+        : 'Its near (north-west) corner is fixed; drag any of the other three corners in the plan to reshape it further.'));
+    return out;
+  }
+
   function projectInspector() {
     const p = P(), st = S();
     const wrap = el('div');
-    wrap.append(head('house', p.name, 'Lot ' + fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(p.lot.w * p.lot.h)));
+    wrap.append(head('house', p.name, 'Lot ' + fm(p.lot.w) + ' × ' + fm(p.lot.h) + ' m · ' + m2(M.lotArea(p))));
     wrap.append(
       el('div', { class: 'sec-title' }, 'Project'),
       field('Name', textInput(p.name, (v) => edit(() => { p.name = v || 'Untitled project'; }))),
-      el('div', { class: 'row2' },
-        field('Lot width', numInput(p.lot.w, (v) => edit(() => { p.lot.w = Math.max(5, v); }), { step: 0.5 })),
-        field('Lot depth', numInput(p.lot.h, (v) => edit(() => { p.lot.h = Math.max(5, v); }), { step: 0.5 }))),
+      ...lotFields(false),
       field('Snap step', selectInput(String(st.snap), [['0.01', '1 cm'], ['0.05', '5 cm'], ['0.1', '10 cm'], ['0.25', '25 cm'], ['0.5', '50 cm'], ['1', '1 m'], ['0', 'Off']], (v) => A().setSnap(v))),
       field('Scroll wheel', selectInput(st.wheel, [['zoom', 'Zooms'], ['pan', 'Pans (pinch zooms)']], (v) => A().setWheel(v)))
     );
@@ -695,6 +824,10 @@ window.FP = window.FP || {};
         el('button', { class: 'icon-btn', title: L.visible ? 'Hide' : 'Show', html: L.visible ? I.eye : I.eyeOff, onclick: () => { L.visible = !L.visible; A().refresh(); update(true); } }),
         el('button', { class: 'icon-btn', title: L.locked ? 'Unlock' : 'Lock (stop selecting)', html: L.locked ? I.lock : I.unlock, style: L.locked ? 'color:var(--accent)' : '', onclick: () => { L.locked = !L.locked; if (L.locked) A().select(null); update(true); } })));
     }
+    const LI = st.layers.irrigation;
+    wrap.append(el('div', { class: 'layer' },
+      el('div', { class: 'n' }, el('div', {}, 'Irrigation'), el('div', {}, LI.visible ? 'Sprinklers, drip lines and pipes, shown with every tool' : 'Sprinklers, drip lines and pipes, shown with the Irrigation tool (I)')),
+      el('button', { class: 'icon-btn', title: LI.visible ? 'Show only with the Irrigation tool' : 'Show with every tool', html: LI.visible ? I.eye : I.eyeOff, onclick: () => { LI.visible = !LI.visible; A().refresh(); update(true); } })));
     wrap.append(el('div', { class: 'sec-title', style: 'margin-top:18px' }, 'Display'));
     wrap.append(checkInput('Show dimensions', st.dims, (v) => { st.dims = v; A().refresh(); }));
     wrap.append(el('p', { class: 'note' }, 'Lock the house while you landscape so clicks only pick plants and surfaces.'));
@@ -1101,7 +1234,7 @@ window.FP = window.FP || {};
   }
 
   /* ---------- suggestion preview ---------- */
-  const DIFF_LABEL = { gates: 'Gates', rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences' };
+  const DIFF_LABEL = { gates: 'Gates', rooms: 'Rooms', walls: 'Walls', openings: 'Doors & windows', items: 'Furniture', areas: 'Surfaces', plants: 'Plants', fences: 'Fences', zones: 'Irrigation zones', sprinklers: 'Sprinklers', drips: 'Drip lines', circuits: 'Circuits', elec: 'Electrical devices', plumb: 'Plumbing parts', members: 'Framing pieces' };
 
   function suggestionBar() {
     const st = S(), pv = st.preview, bar = $('optbar');
@@ -1142,5 +1275,9 @@ window.FP = window.FP || {};
     return wrap;
   }
 
-  FP.panels = { buildRail, bindTabs, updateTool, update, showTab, focusFirstField, openStart, openAsk, openImport, closeModal, buildDrawer };
+  FP.panels = {
+    buildRail, bindTabs, updateTool, update, showTab, focusFirstField, openStart, openAsk, openImport, closeModal, buildDrawer,
+    // building blocks shared with the irrigation panels (irrigation-panel.js)
+    kit: { el, opt, pairs, field, numInput, textInput, swatchInput, block, selectInput, checkInput, btn, lbl, seg, head, edit, runJob, statusPill, modelPicker, openModal, choice }
+  };
 })();

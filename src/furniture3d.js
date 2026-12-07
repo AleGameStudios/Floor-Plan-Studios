@@ -5,7 +5,7 @@
 window.FP = window.FP || {};
 
 (function () {
-  let T = null, Q = 1, M = null;
+  let T = null, Q = 1, M = null, ELEV = 0; // ELEV: how far the item being built is lifted off the ground
   const PI = Math.PI;
   const OAK = '#b08a5e', WALNUT = '#6b4a33', TEAK = '#9b7451', LINEN = '#d9d2c4', GREYF = '#a7a39c';
   const BLACK = '#262729', CHROME = '#d7dadd', STEEL = '#bfc4c8', CERAMIC = '#f7f7f5', BRASS = '#c2a46e', IRON = '#2e3032';
@@ -1088,6 +1088,14 @@ window.FP = window.FP || {};
     g.add(box(w / 2 - 0.4, w / 2 - 0.08, 0.8, 1.9, -h / 2, -h / 2 + 0.3, brick), box(w / 2 - 0.44, w / 2 - 0.04, 1.9, 1.96, -h / 2 - 0.03, -h / 2 + 0.33, stone));
   };
 
+  // water well: low concrete ring with a steel lid, the pump riser and its outlet pipe
+  ITEMS['well'] = (g, w, h) => {
+    const r = Math.min(w, h) / 2, conc = M.matte('#c9c3b8'), lid = M.metal('#8d969c'), pipe = M.matte('#2f6fb0');
+    g.add(cyl(0, 0, r, r, 0, 0.35, conc), cyl(0, 0, r * 0.72, r * 0.72, 0.35, 0.39, lid));
+    g.add(cyl(0, 0, 0.06, 0.06, 0.39, 0.78, pipe), cyl(0, 0, 0.09, 0.09, 0.6, 0.66, lid));
+    g.add(box(0, r + 0.1, 0.7, 0.78, -0.04, 0.04, pipe), box(r + 0.06, r + 0.14, 0, 0.78, -0.04, 0.04, pipe));
+  };
+
   function pitch(g, a, b) {
     const ins = Math.max(0.2, Math.min(0.8, b * 0.04)), lw = Math.max(0.08, Math.min(0.14, b * 0.007));
     const light = M.matte('#5e9d49'), dark = M.matte('#559340'), white = M.matte('#f4f4f1'), frame = M.metal('#f2f2f2');
@@ -1376,14 +1384,71 @@ window.FP = window.FP || {};
     palm, conifer, shrub, flowers
   };
 
+  // Split air conditioner, indoor unit: a white wall-mounted case, back to the wall (north edge at rot 0), air blown out
+  // through the louvre along the bottom of the front. Built with its bottom at 0: the item's mounting height lifts it.
+  ITEMS['ac-indoor'] = (g, w, h) => {
+    const x0 = -w / 2, x1 = w / 2, z0 = -h / 2, z1 = h / 2, y0 = 0, y1 = 0.29, white = M.gloss('#f5f6f7'), seam = M.matte('#dde1e4'), dark = M.matte('#2a2d30');
+    g.add(rbox(x0, x1, y0, y1, z0, z1, 0.045, white, 2));
+    // front panel seam, the louvre slot with its flap, and the vents along the top
+    g.add(box(x0 + 0.03, x1 - 0.03, y0 + 0.085, y1 - 0.025, z1 + 0.001, z1 + 0.003, seam));
+    g.add(box(x0 + 0.04, x1 - 0.04, y0 + 0.018, y0 + 0.07, z1 - 0.02, z1 + 0.003, dark));
+    g.add(box(x0 + 0.05, x1 - 0.05, y0 + 0.01, y0 + 0.032, z1 - 0.035, z1 + 0.012, white));
+    if (Q) {
+      for (let x = x0 + 0.05; x < x1 - 0.05; x += 0.03) g.add(box(x, x + 0.012, y1 - 0.003, y1 + 0.002, z0 + 0.03, z0 + 0.1, M.matte('#c7ccd0')));
+      g.add(box(x1 - 0.15, x1 - 0.07, y0 + 0.1, y0 + 0.135, z1 + 0.003, z1 + 0.005, M.gloss('#1d2226')));
+      g.add(box(x1 - 0.125, x1 - 0.115, y0 + 0.113, y0 + 0.122, z1 + 0.005, z1 + 0.0055, M.emissive('#5ad0b0')));
+      // the insulated refrigerant pipes leaving the back, down to the wall
+      for (const dx of [0.09, 0.13]) g.add(rod(V(x1 - dx, y0 + 0.03, z0 + 0.03), V(x1 - dx, y0 - 0.16, z0 + 0.03), 0.011, M.matte('#8d9398'), 8));
+    }
+  };
+  // Split air conditioner, outdoor unit (condenser): a pale steel case on two rails, with the fan behind a round
+  // grille in the front (away from the wall) and louvres down one side. Its back is the north edge at rot 0.
+  ITEMS['ac-outdoor'] = (g, w, h) => {
+    const x0 = -w / 2, x1 = w / 2, z0 = -h / 2, z1 = h / 2, yb = 0.07, yt = 0.68, body = M.gloss('#e3e6e9'), steel = M.metal('#aab1b7'), dark = M.matte('#15171a');
+    const cx = x0 + w * 0.36, cy = 0.38, r = Math.min(0.2, h * 0.58, w * 0.26);
+    g.add(rbox(x0, x1, yb, yt, z0, z1, 0.02, body, 1));
+    // lifted off the ground it hangs on two steel brackets fixed to the wall behind it (its back, the north edge)
+    if (ELEV > 0.03) {
+      const bk = M.metal('#6f777d');
+      for (const sx of [-1, 1]) {
+        const bx = sx * (w / 2 - 0.16);
+        g.add(box(bx - 0.02, bx + 0.02, -0.04, 0, z0 + 0.01, z1 - 0.04, bk));
+        g.add(box(bx - 0.02, bx + 0.02, -0.34, -0.02, z0 - 0.012, z0 + 0.004, bk));
+        g.add(rod(V(bx, -0.31, z0 + 0.006), V(bx, -0.04, z1 - 0.1), 0.014, bk, 6));
+      }
+    }
+    for (const sx of [-1, 1]) g.add(box(sx * (w / 2 - 0.1) - 0.025, sx * (w / 2 - 0.1) + 0.025, 0, yb, z0 + 0.02, z1 - 0.02, M.matte('#3a3d40')));
+    g.add(box(x0 + 0.01, x1 - 0.01, yt - 0.012, yt + 0.004, z0 + 0.01, z1 - 0.01, M.gloss('#eef0f2')));
+    // fan opening, grille rings and spokes, and the blades turning behind
+    g.add(disc(cx, cy, z1 - 0.02, z1 + 0.001, r + 0.012, dark));
+    const fan = group(g, cx, cy, z1 - 0.07);
+    for (let i = 0; i < q3(3, 4, 5); i++) {
+      const bg = group(fan, 0, 0, 0);
+      bg.rotation.z = (i * PI * 2) / q3(3, 4, 5);
+      bg.add(box(0.02, r * 0.92, -0.03, 0.045, -0.004, 0.004, M.gloss('#5d646a')));
+    }
+    fan.add(disc(0, 0, -0.02, 0.02, 0.035, steel));
+    if (Q) {
+      for (const k of [1, 0.66, 0.34]) g.add(at(new T.Mesh(torusGeo(r * k, 0.0035, q3(16, 24, 40)), steel), cx, cy, z1 + 0.003));
+      for (let i = 0; i < 4; i++) {
+        const t = (i * PI) / 4;
+        g.add(rod(V(cx - Math.cos(t) * r, cy - Math.sin(t) * r, z1 + 0.003), V(cx + Math.cos(t) * r, cy + Math.sin(t) * r, z1 + 0.003), 0.0028, steel, 4));
+      }
+      // louvres down the right of the front, and the service valves with their copper pipes on the side
+      for (let y = yb + 0.08; y < yt - 0.08; y += 0.036) g.add(box(x1 - 0.2, x1 - 0.04, y, y + 0.014, z1 - 0.012, z1 + 0.004, dark));
+      g.add(box(x1 - 0.002, x1 + 0.004, yb + 0.03, yb + 0.2, z0 + 0.04, z0 + 0.15, steel));
+      for (const dz of [0.06, 0.1]) g.add(rod(V(x1, yb + 0.1, z0 + dz), V(x1 + 0.07, yb + 0.1, z0 + dz), 0.01, M.metal('#b87333'), 8));
+    }
+  };
+
   /* ---------- API ---------- */
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  function setup(t, quality, mats) { T = t; Q = quality == null ? 1 : Math.max(0, Math.min(2, quality | 0)); M = mats; }
+  function setup(t, quality, mats, elev) { T = t; Q = quality == null ? 1 : Math.max(0, Math.min(2, quality | 0)); M = mats; ELEV = elev || 0; }
   FP.furniture3d = {
     // Returns a THREE.Group for furniture kind, or null if unknown.
-    item(kind, w, h, t, quality, mats) {
+    item(kind, w, h, t, quality, mats, elev) {
       if (!has(ITEMS, kind)) return null;
-      setup(t, quality, mats);
+      setup(t, quality, mats, elev);
       const g = new T.Group();
       ITEMS[kind](g, w, h);
       return merge(g);
