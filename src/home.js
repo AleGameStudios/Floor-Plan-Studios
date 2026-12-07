@@ -40,6 +40,7 @@ window.FP = window.FP || {};
     const root = $('home'), n = ++shown;
     root.hidden = false;
     render(root, null, null);
+    FP.claudeAccount.check(false);
     let list = [], guest = null;
     try { list = await A().listDesigns(); } catch (e) { list = []; }
     if (A().state.account && A().profiles.available()) { try { guest = await A().profiles.guestDesigns(); } catch (e) { guest = null; } }
@@ -78,6 +79,42 @@ window.FP = window.FP || {};
       h('button', { class: 'ghost-btn', onclick: async () => { await P.signOut(); A().toast('Signed out. These are the designs saved on this computer as Guest.'); } }, 'Sign out'));
   }
 
+  /* ---------- Claude: install Claude Code if needed, then sign in, and the app uses it from then on ---------- */
+  const CA = FP.claudeAccount;
+  async function connectClaude() {
+    const st = CA.state;
+    if (st.status && !st.status.found) {
+      const go = window.confirm('Claude Code is not installed on this computer.\n\nFloorplan Studio will install it with Anthropic\'s official installer (from claude.ai), then open your browser so you can sign in to your Claude account. It takes about a minute.\n\nContinue?');
+      if (!go) return;
+    }
+    if (await CA.connect()) {
+      const s = CA.state.status;
+      A().toast('Claude is connected' + (s && s.plan ? ' (' + s.plan + ' plan)' : '') + '. Describe it, floor-plan images, Chat and Ask Claude are ready.', 6000);
+    } else if (CA.state.error) {
+      A().toast(CA.state.error, 9000);
+    }
+  }
+  function claudeChip() {
+    if (!window.api) return null;
+    const st = CA.state, s = st.status;
+    const icon = h('span', { class: 'i', html: I.sparkle });
+    if (st.installing) return h('div', { class: 'account claude-acc' }, h('span', { class: 'spinner' }), h('span', { class: 'account-wait' }, 'Installing Claude Code…'));
+    if (st.login) {
+      return h('div', { class: 'account claude-acc' },
+        h('span', { class: 'spinner' }), h('span', { class: 'account-wait' }, 'Finish signing in to Claude in your browser'),
+        st.loginUrl ? h('button', { class: 'ghost-btn', onclick: () => CA.openLoginPage() }, 'Open page') : null,
+        h('button', { class: 'ghost-btn', onclick: () => CA.cancel() }, 'Cancel'));
+    }
+    if (!s) return h('span', { class: 'pill claude-pill' }, 'Checking Claude…');
+    if (CA.ready()) {
+      return h('span', { class: 'pill ok claude-pill', title: 'Signed in to Claude' + (s.email ? ' as ' + s.email : '') + '. Floorplan Studio uses it for Describe it, floor-plan images, Chat and Ask Claude.' }, 'Claude · ' + (s.plan || 'connected'));
+    }
+    const label = s.found ? 'Sign in to Claude' : 'Set up Claude';
+    const tip = s.found ? 'Sign in to your Claude account (Pro or Max) to use the Claude features.' : 'Install Claude Code and sign in to your Claude account (Pro or Max) to use the Claude features.';
+    return h('button', { class: 'accent-btn claude-btn', title: tip, onclick: connectClaude }, icon, label);
+  }
+  CA.subscribe(() => { if (isOpen()) render($('home'), lastList, lastGuest); });
+
   let lastList = null, lastGuest = null;
   function render(root, list, guest) {
     lastList = list; lastGuest = guest;
@@ -89,6 +126,7 @@ window.FP = window.FP || {};
       h('span', { class: 'home-title' }, 'Floorplan Studio'),
       h('span', { class: 'grow' }),
       open ? h('button', { class: 'ghost-btn', onclick: hide }, h('span', { class: 'i', html: I.arrowLeft }), 'Back to ' + A().state.project.name) : null,
+      claudeChip(),
       account()));
 
     const body = h('div', { class: 'home-body' });
@@ -102,6 +140,7 @@ window.FP = window.FP || {};
       h('h2', {}, 'Your designs'),
       list && list.length ? h('span', { class: 'count' }, String(list.length)) : null,
       h('span', { class: 'grow' }),
+      h('button', { class: 'btn', title: 'Bring in a design exported from another computer (.fpstudio)', onclick: () => A().importDesignFile() }, h('span', { class: 'i', html: I.upload }), 'Import design…'),
       h('button', { class: 'btn', onclick: () => A().openFile() }, h('span', { class: 'i', html: I.folder }), 'Open file…'),
       h('button', { class: 'btn', onclick: () => A().loadSample() }, h('span', { class: 'i', html: I.house }), 'Sample house')));
     if (acc) {
@@ -159,10 +198,14 @@ window.FP = window.FP || {};
         show();
       }
     });
+    const exp = h('button', {
+      class: 'card-del card-export', title: 'Export design file, to open it on another computer', 'aria-label': 'Export ' + m.name, html: I.download,
+      onclick: (e) => { e.stopPropagation(); A().exportDesignFile(m.id); }
+    });
     const open = () => A().openDesign(m.id);
     const area = (m.indoor || 0).toFixed(1) + ' m² indoor' + (m.covered ? ' · ' + m.covered.toFixed(1) + ' m² covered' : '');
-    return h('div', { class: 'design', role: 'button', tabindex: 0, onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
-      h('div', { class: 'thumb' }, m.thumb ? h('img', { src: m.thumb, alt: '' }) : h('span', { class: 'thumb-empty', html: I.house }), del),
+    return h('div', { class: 'design', role: 'button', tabindex: 0, onclick: open, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(); } },
+      h('div', { class: 'thumb' }, m.thumb ? h('img', { src: m.thumb, alt: '' }) : h('span', { class: 'thumb-empty', html: I.house }), exp, del),
       h('div', { class: 'design-name' }, m.name || 'Untitled'),
       h('div', { class: 'design-meta' }, area),
       h('div', { class: 'design-meta' }, ago(m.updatedAt)));

@@ -59,16 +59,18 @@ Everything except the Claude features works at this point. You can draw, walk th
 
 The Chat and Ask Claude buttons use the **Claude Code** program on your computer and your own **Claude subscription (Pro or Max)**. Floorplan Studio never asks for, stores or sends your password or an API key.
 
-1. **Install Claude Code.** Follow the steps at [claude.com/claude-code](https://claude.com/claude-code). If you already have Node.js, this also works from a Command Prompt: `npm install -g @anthropic-ai/claude-code`.
-2. **Restart Floorplan Studio** so it can find it.
-3. In the app, click **Chat** (top right). If you are not signed in yet, you will see a **Sign in with Claude** button. Click it.
-4. Your browser opens the Claude sign-in page. Choose your Claude account and approve. When the browser says you are done, switch back to the app. The chat is ready.
+1. On the **home screen**, click **Set up Claude** (top right). If Claude Code is already installed, the button says **Sign in to Claude**.
+2. If Claude Code is not installed yet, the app installs it for you with Anthropic's official installer (it asks first, and takes about a minute).
+3. Your browser opens the Claude sign-in page. Choose your Claude account and approve. When the browser says you are done, switch back to the app.
+4. The button turns into **Claude · your plan**. Describe it, floor-plan images, Chat and Ask Claude now all use it. Nothing else to set up.
+
+You can also sign in from the **Chat** panel, or install Claude Code yourself from [claude.com/claude-code](https://claude.com/claude-code).
 
 Good to know:
 
 - Your sign-in is kept by Claude Code in its own folder in your user profile. It is not inside this project, and the repository's `.gitignore` keeps settings and credentials out of Git, so you cannot publish them by accident.
 - Only a **Claude subscription** login is used. If Claude Code is signed in with an API key (billed per use), the app tells you and will not use it. Sign out of that and sign in with your Claude account instead.
-- If the app says **Claude Code was not found**, check that it is installed (open a Command Prompt, type `claude --version`), then restart the app. If it says **not signed in**, use the **Sign in with Claude** button, then **Check again**.
+- If the app says **Claude Code was not found**, use **Set up Claude** on the home screen, or check that it is installed (open a Command Prompt, type `claude --version`) and restart the app. If it says **not signed in**, use **Sign in to Claude**.
 - Claude only ever **suggests** changes. You see a Current / Suggestion preview and choose to apply it or discard it. Applying is one undo step.
 
 ### 5. Use the app
@@ -83,6 +85,7 @@ Good to know:
 8. **See it:** the **Plan**, **Render** and **3D** buttons at the top switch views. **Walk** puts you inside the house in first person: W A S D to move, the mouse to look, Shift to run, Esc to let go of the mouse, Esc again to leave.
 9. **Ask Claude:** **Ask Claude** designs a layout, furnishes or landscapes, or changes the plan in plain English. **Chat** answers questions and makes edits as you talk. **Import house** brings a house from another saved design onto this plot, and Claude can place it where you describe.
 10. **Export:** the **Export** button saves the plan as a PNG or SVG.
+11. **Move a design to another computer:** on the home screen, hover a design and click its export icon (or **File → Export Design File…**, ⇧⌘E). That saves one `.fpstudio` file with everything in the design. On the other computer, click **Import design…** on the home screen and pick the file: the design is rebuilt exactly, without Claude, and added next to your other designs (nothing is replaced). The file also carries the 3D look (time of day, detail, lens, eye height).
 
 ### If something goes wrong
 
@@ -90,8 +93,10 @@ Good to know:
 | --- | --- |
 | `Run-App.bat` says Node.js is needed | Install Node.js LTS (step 2), close the window and run it again. |
 | The first start fails while downloading | Check your internet connection and run `Run-App.bat` again. |
-| The Chat button says Claude Code was not found | Install Claude Code (step 4), then restart the app. |
-| The sign-in page does not open | In the chat, click **Open sign-in page**. |
+| The Chat button says Claude Code was not found | Click **Set up Claude** on the home screen (step 4). |
+| The sign-in page does not open | Click **Open page** next to the spinner on the home screen (or **Open sign-in page** in the chat). |
+| An imported design says it is damaged or edited | The file changed after it was exported (an incomplete download, or a hand edit). Export it again on the first computer. |
+| An imported design says it is from a newer version | Update Floorplan Studio on this computer, then import again. |
 | The mouse feels too fast or too slow in Walk mode | Select nothing, open the Walkthrough section in the right panel and change **Mouse look speed**. |
 
 ## Tech stack
@@ -171,11 +176,14 @@ src/
   post3d.js          Panini wide lens and upright-walls lens shift
   furniture3d.js     Procedural furniture and plant models
   catalog.js         Everything placeable: room kinds, materials, plants, furniture (real-world sizes)
-  home.js            Home screen: new design three ways, or reopen a saved one
+  home.js            Home screen: new design three ways, reopen, import/export, Claude set-up
+  claude-account.js  Claude Code status, install and sign-in, shared by home screen and chat
+  transfer.js        .fpstudio design files: exact export/import between computers
   sample.js          Starter project on a 30 × 40 m lot
   icons.js           Stroke icons (24×24, currentColor)
   vendor/three.min.js
 build/               App icon
+test/                Automated tests (npm test)
 my-data/             Optional data bundled into installers (git-ignored)
 ```
 
@@ -183,7 +191,7 @@ See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how the pieces fit toge
 
 ## Known limitations and roadmap
 
-- No automated tests or CI yet – geometry (`geom.js`) and validation (`claude.js`) are the first candidates.
+- Tests cover design-file export/import (`npm test`); no CI yet. Geometry (`geom.js`) and validation (`claude.js`) are the next candidates.
 - Single storey only.
 - Claude's furniture suggestions are clamped inside rooms but not checked for overlap.
 - The 3D scene rebuilds fully on most edits; instancing and level-of-detail would help large plans.

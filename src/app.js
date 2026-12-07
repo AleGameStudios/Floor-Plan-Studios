@@ -552,6 +552,74 @@ window.FP = window.FP || {};
     }
   }
 
+  /* ---------- design files: move a design to another computer (.fpstudio, see transfer.js) ---------- */
+  async function loadDesignProject(id) {
+    const d = await lib.load(id);
+    return d && d.project ? M.normalize(JSON.parse(JSON.stringify(d.project))) : null;
+  }
+  let appVersion = null;
+  // id: a design on the home screen; none means the open design.
+  async function exportDesignFile(id) {
+    let p;
+    if (!id || id === state.designId) {
+      if (state.placeholder) return toast('Open a design first, or export one from the home screen.');
+      if (state.preview) return toast('Apply or discard the suggestion first.');
+      await flushSave();
+      p = state.project;
+    } else {
+      p = await loadDesignProject(id);
+      if (!p) return toast('That design could not be read.');
+    }
+    if (api && appVersion == null) { try { appVersion = await api.appVersion(); } catch (e) { appVersion = null; } }
+    const pkg = await FP.transfer.pack(p, { appVersion, view: FP.transfer.readView({ getItem: (k) => store.get(k) }) });
+    const text = JSON.stringify(pkg, null, 1);
+    const fileName = p.name + '.' + FP.transfer.EXT;
+    if (!api) { download(fileName, new Blob([text], { type: 'application/json' })); return; }
+    const f = await api.exportDesign(text, p.name);
+    if (f) toast('Exported ' + f.split(/[\\/]/).pop() + '. On the other computer, use Import design… on the home screen.', 6000);
+  }
+
+  function pickFile(accept) {
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = accept;
+      inp.onchange = async () => { const f = inp.files && inp.files[0]; resolve(f ? { path: f.name, content: await f.text() } : null); };
+      inp.click();
+    });
+  }
+  // 3D look carried in the file: sun time, detail, lens and field of view, size feel, eye height.
+  function applyView(v) {
+    const V = FP.view3d, n = (k) => parseFloat(v[k]), has = (k) => v[k] != null;
+    const tryDo = (f) => { try { f(); } catch (e) { /* the design is in; a view setting that fails is skipped */ } };
+    const lens = has('fp.lens') ? v['fp.lens'] : V.lens();
+    if (has('fp.fovw')) tryDo(() => { V.setLens('wide'); V.setFov(n('fp.fovw')); });
+    if (has('fp.fov')) tryDo(() => { V.setLens('normal'); V.setFov(n('fp.fov')); });
+    tryDo(() => V.setLens(lens));
+    if (has('fp.time')) tryDo(() => V.setTime(n('fp.time')));
+    if (has('fp.feel')) tryDo(() => V.setFeel(n('fp.feel')));
+    if (has('fp.straight')) tryDo(() => V.setStraight(n('fp.straight') > 0.5));
+    if (has('fp.height')) tryDo(() => V.setPerson(n('fp.height')));
+    if (has('fp.detail')) tryDo(() => V.setQuality(n('fp.detail')));
+  }
+  // Adds the design in the file as a new design (nothing existing is replaced) and opens it.
+  async function importDesignFile() {
+    await flushSave();
+    const r = api ? await api.importDesign() : await pickFile('.' + FP.transfer.EXT + ',.fplan,.fpdesign,.json');
+    if (!r) return;
+    if (r.error) return toast(r.error, 6000);
+    let res;
+    try { res = await FP.transfer.unpack(r.content); } catch (e) { toast(e.userFacing ? e.message : 'That file could not be imported.', 8000); return; }
+    if (state.mode === '3d' && FP.view3d.isWalking()) FP.view3d.exitWalk();
+    const legacySizes = res.project.settings.sizes !== 'clear'; // loadProject converts these and says so itself
+    loadProject(res.project, { persist: true });
+    if (res.view) applyView(res.view);
+    FP.home.hide();
+    if (legacySizes) return;
+    toast(res.exact
+      ? 'Imported "' + res.name + '", rebuilt exactly as it was exported.'
+      : 'Imported "' + res.name + '". It came from a different version of Floorplan Studio, so a few details were adjusted to fit this one.', 7000);
+  }
+
   function download(name, blob) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -658,6 +726,8 @@ window.FP = window.FP || {};
       case 'saveAs': return save(true);
       case 'exportPng': return exportPng();
       case 'exportSvg': return exportSvg();
+      case 'exportDesign': return modalOpen ? null : exportDesignFile();
+      case 'importDesign': return modalOpen ? null : importDesignFile();
       case 'undo': return typing() ? document.execCommand('undo') : modalOpen ? null : doUndo();
       case 'redo': return typing() ? document.execCommand('redo') : modalOpen ? null : doRedo();
       case 'duplicate': return typing() || modalOpen ? null : duplicate();
@@ -795,7 +865,8 @@ window.FP = window.FP || {};
     state, shownProject, refresh, mutate, beginChange, endChange, select, setTool, setMode, setWheel, setSnap,
     selectMany, curRefs, isGroupSel, groupSelection, ungroupSelection,
     duplicate, rotateSelection, deleteSelection, toast, propose, applyPreview, discardPreview, applyNow, undo: doUndo, editSeq: () => editSeq, openFile, loadSample, newBlank,
-    listDesigns: () => lib.list(), loadDesignProject: async (id) => { const d = await lib.load(id); return d && d.project ? M.normalize(JSON.parse(JSON.stringify(d.project))) : null; }, openDesign, deleteDesign, goHome, walkThrough, flushSave,
+    listDesigns: () => lib.list(), loadDesignProject, openDesign, deleteDesign, goHome, walkThrough, flushSave,
+    exportDesignFile, importDesignFile,
     hasOpenDesign: () => !state.placeholder, profiles
   };
 

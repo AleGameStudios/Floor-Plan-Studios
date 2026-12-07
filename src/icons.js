@@ -28,6 +28,7 @@ window.FP = window.FP || {};
     send: wrap('<path d="M21 3 10 14"/><path d="M21 3l-6.5 18-3.5-7.5L3.5 10z"/>'),
     sparkle: wrap('<path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7z"/><path d="M19 16c.2 1.4.9 2.1 2.3 2.3-1.4.2-2.1.9-2.3 2.3-.2-1.4-.9-2.1-2.3-2.3 1.4-.2 2.1-.9 2.3-2.3z"/>'),
     download: wrap('<path d="M12 4v11m-5-5 5 5 5-5"/><path d="M4 19h16"/>'),
+    upload: wrap('<path d="M12 15V4m-5 5 5-5 5 5"/><path d="M4 19h16"/>'),
     plus: wrap('<path d="M12 5v14M5 12h14"/>'),
     minus: wrap('<path d="M5 12h14"/>'),
     fit: wrap('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
