@@ -6,7 +6,7 @@
 
 <p align="center">
   Desktop app for designing a house and the whole plot of land together.<br>
-  Draw it in 2D, walk through it in 3D, and ask Claude for layout, furniture and landscaping ideas.
+  Draw it in 2D, walk through it in 3D, and get AI suggestions for layout, furniture and landscaping.
 </p>
 
 <p align="center">
@@ -14,6 +14,7 @@
   <img alt="Three.js r158" src="https://img.shields.io/badge/Three.js-r158-000000?logo=threedotjs&logoColor=white">
   <img alt="Vanilla JavaScript" src="https://img.shields.io/badge/JavaScript-vanilla-F7DF1E?logo=javascript&logoColor=black">
   <img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
 ---
@@ -202,3 +203,7 @@ See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how the pieces fit toge
 1. Create a branch from `main`.
 2. Keep Node and file-system access in `main.js`; expose anything the page needs through `preload.js`.
 3. Run `npm start` and check the plan, 3D and walk views before opening a pull request.
+
+## License
+
+[MIT](LICENSE)

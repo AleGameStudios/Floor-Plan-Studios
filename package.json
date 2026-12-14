@@ -2,7 +2,7 @@
   "name": "floorplan-studio",
   "productName": "Floorplan Studio",
   "version": "0.1.0",
-  "description": "Design house floor plans and the landscape of the whole plot, with live area stats and Claude-assisted illustrated renders.",
+  "description": "Design house floor plans and the landscape of the whole plot, with live area stats, 3D walk-through and AI-assisted layout ideas.",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -17,6 +17,7 @@
     "three": "0.158.0"
   },
   "author": "Floorplan Studio",
+  "license": "MIT",
   "build": {
     "appId": "com.floorplanstudio.app",
     "productName": "Floorplan Studio",
