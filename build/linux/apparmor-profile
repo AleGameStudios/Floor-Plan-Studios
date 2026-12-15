@@ -1,0 +1,11 @@
+# Lets Floorplan Studio's Chromium sandbox create user namespaces on Ubuntu 24.04 and later, which block
+# them for unconfined apps. Installed to /etc/apparmor.d/floorplan-studio by the .deb package.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile floorplan-studio "/opt/Floorplan Studio/floorplan-studio" flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/floorplan-studio>
+}

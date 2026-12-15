@@ -13,7 +13,7 @@
   <img alt="Electron 33" src="https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white">
   <img alt="Three.js r158" src="https://img.shields.io/badge/Three.js-r158-000000?logo=threedotjs&logoColor=white">
   <img alt="Vanilla JavaScript" src="https://img.shields.io/badge/JavaScript-vanilla-F7DF1E?logo=javascript&logoColor=black">
-  <img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey">
+  <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
@@ -53,6 +53,7 @@ Download the **LTS** version from [nodejs.org](https://nodejs.org) and run the i
 - **Windows:** double-click **`Run-App.bat`** in the app folder. The first time it downloads what it needs (a few minutes), then Floorplan Studio opens. Next time it opens straight away.
 - **Mac / Linux:** open a terminal in the app folder and run `npm install`, then `npm start`.
 - **Want a normal installed app with a Start-menu icon (Windows)?** Double-click **`Build-and-Install.bat`** instead. It builds the installer and runs it. Windows SmartScreen may warn that the installer is unsigned: choose **More info, then Run anyway**.
+- **Want an installed app on Linux?** In a terminal in the app folder, run `npm install`, then `npm run dist:linux` (on a Mac, start Docker Desktop and run `npm run dist:linux:docker` instead). On Ubuntu, Debian, Mint or Pop!_OS, install the `.deb` from the `dist` folder with `sudo apt install ./dist/Floorplan-Studio-*-amd64.deb` (`arm64` on ARM computers); Floorplan Studio then appears in your app menu. On other distributions (x64 only), use the `.AppImage`: make it executable (`chmod +x`) and double-click it.
 
 Everything except the Claude features works at this point. You can draw, walk through in 3D and export without signing in to anything.
 
@@ -98,6 +99,8 @@ Good to know:
 | The sign-in page does not open | Click **Open page** next to the spinner on the home screen (or **Open sign-in page** in the chat). |
 | An imported design says it is damaged or edited | The file changed after it was exported (an incomplete download, or a hand edit). Export it again on the first computer. |
 | An imported design says it is from a newer version | Update Floorplan Studio on this computer, then import again. |
+| Linux: the AppImage does not open on Ubuntu 22.04 or later | Install FUSE 2 with `sudo apt install libfuse2t64` (`libfuse2` on 22.04). On Ubuntu 24.04 or later, use the `.deb` instead: it adds the AppArmor rule Electron's sandbox needs. |
+| Linux: Google sign-in is forgotten every time the app closes | Your desktop has no keyring, so Floorplan Studio does not store the sign-in. Install and unlock GNOME Keyring or KWallet (most desktops include one). |
 | The mouse feels too fast or too slow in Walk mode | Select nothing, open the Walkthrough section in the right panel and change **Mouse look speed**. |
 
 ## Tech stack
@@ -108,7 +111,7 @@ Good to know:
 | 2D plan and render | SVG, generated in plain JavaScript |
 | 3D view and walk | Three.js r158 (vendored in `src/vendor/`) |
 | AI | Local [Claude Code](https://claude.com/claude-code) CLI, run as a child process |
-| Packaging | electron-builder (Windows NSIS installer, macOS DMG) |
+| Packaging | electron-builder (Windows NSIS installer, macOS DMG, Linux .deb and AppImage) |
 
 No front-end framework and no bundler: the renderer is a set of plain scripts sharing a `window.FP` namespace.
 
@@ -131,9 +134,13 @@ npm start
 ```bash
 npm run dist:win   # Windows installer (NSIS, x64) in dist/ – also buildable from a Mac
 npm run dist:mac   # macOS .dmg in dist/
+npm run dist:linux # Linux .deb (x64 and arm64) and .AppImage (x64) in dist/ – run this on Linux
+npm run dist:linux:docker # the same from a Mac, inside electron-builder's Linux image (needs Docker)
 ```
 
-The installer is not code-signed, so Windows SmartScreen may warn on first run (**More info → Run anyway**).
+The installers are not code-signed, so Windows SmartScreen may warn on first run (**More info → Run anyway**).
+
+On Linux the `.deb` is the full install: it adds an app-menu entry, the `floorplan-studio` command, and, on Ubuntu 24.04 and later, an AppArmor profile (`build/linux/`) that lets Electron's sandbox run. The AppImage needs no install but relies on FUSE 2, and on Ubuntu 24.04 and later it is blocked by the same AppArmor rule.
 
 ## Keyboard shortcuts
 
@@ -183,7 +190,7 @@ src/
   sample.js          Starter project on a 30 × 40 m lot
   icons.js           Stroke icons (24×24, currentColor)
   vendor/three.min.js
-build/               App icon
+build/               App icon; linux/ holds the .deb install scripts and AppArmor profile
 test/                Automated tests (npm test)
 my-data/             Optional data bundled into installers (git-ignored)
 ```

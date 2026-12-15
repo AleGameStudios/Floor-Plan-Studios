@@ -137,7 +137,21 @@ claude -p --output-format json --tools '' --no-session-persistence --strict-mcp-
 - Furniture is clamped inside its room with an 8 cm margin, sized 0.15–8 m, rotation snapped to 90°.
 - The result goes through `normalize()`, is diffed by id against the current design and shown as Current / Suggestion. Apply is a single undo step.
 
-## 8. Known gaps
+## 8. Packaging (`package.json` → `build`)
+
+- electron-builder makes a Windows NSIS installer (x64), a macOS `.dmg`, Linux `.deb` packages (x64 and arm64) and an x64 AppImage.
+- Build the Linux packages on Linux (`npm run dist:linux`), or from a Mac with `npm run dist:linux:docker`, which runs electron-builder's `electronuserland/builder` image. electron-builder 25's bundled `fpm` writes empty `.deb` files when run on macOS.
+- There is no arm64 AppImage: electron-builder 25's arm64 AppImage runtime links the unversioned `libz.so`, which only the zlib development package installs.
+- `my-data/` is copied into every installer as `resources/my-data`, so a build made on your computer carries your designs. Do not publish those builds.
+- Linux specifics:
+  - The `.deb` depends on `libasound2t64 | libasound2`, in that order. On Ubuntu 24.04 the bare `libasound2` is a virtual package that apt may satisfy with an OSS emulation library missing ALSA symbols, and the app then fails at start-up. It also depends on `curl`, for the Claude Code installer.
+  - The `.deb` runs `build/linux/after-install.sh` and `after-remove.sh`. They link `/usr/bin/floorplan-studio`, set up Chromium's sandbox helper, and on Ubuntu 24.04+ install `build/linux/apparmor-profile` to `/etc/apparmor.d/floorplan-studio`. Those releases block user namespaces for apps without such a profile, and the app would stop at start-up. electron-builder 26 ships the same profile; these scripts are a backport for 25.
+  - The window icon comes from `build/icon.png`, which is packaged for that reason.
+  - Apps started from a Linux app menu get a short `PATH`, so the Claude bridge reads the login shell's `PATH` as on macOS (falling back to `/bin/bash` when `$SHELL` is unset).
+  - `claude:install` uses `curl` or, failing that, `wget`.
+  - Cloud sign-in is stored only when `safeStorage` has a real keyring. Electron's `basic_text` fallback uses a fixed, public key, so `cloud.js` treats it as no encryption and keeps the session in memory.
+
+## 9. Known gaps
 
 - Only design files have automated tests; no linting or CI.
 - `file:save` accepts a path from the page, and `settings:set` accepts any key; both should be validated in the main process.

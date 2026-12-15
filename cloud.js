@@ -91,7 +91,13 @@ function createCloud(o) {
   const user = () => (session ? { uid: session.uid, email: session.email, name: session.name } : null);
 
   /* ---------- session ---------- */
-  const canEncrypt = () => { try { return !!(o.safeStorage && o.safeStorage.isEncryptionAvailable()); } catch (e) { return false; } };
+  // On Linux without a keyring (GNOME Keyring, KWallet), Electron falls back to 'basic_text', which encrypts
+  // with a fixed, public key: no protection at all, so treat it as no encryption and keep the session in memory.
+  const weakLinuxStore = () => {
+    if (process.platform !== 'linux') return false;
+    try { const b = o.safeStorage.getSelectedStorageBackend && o.safeStorage.getSelectedStorageBackend(); return b === 'basic_text' || b === 'unknown'; } catch (e) { return false; }
+  };
+  const canEncrypt = () => { try { return !!(o.safeStorage && o.safeStorage.isEncryptionAvailable()) && !weakLinuxStore(); } catch (e) { return false; } };
   function saveSession() {
     try {
       if (!session) { fs.rmSync(sessionFile, { force: true }); return; }

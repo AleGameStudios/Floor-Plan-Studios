@@ -83,6 +83,8 @@ function createWindow() {
     title: 'Floorplan Studio',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111315' : '#f4f5f7',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    // Linux takes the window icon from here (Windows and macOS read it from the installed app).
+    ...(process.platform === 'linux' ? { icon: path.join(__dirname, 'build', 'icon.png') } : {}),
     trafficLightPosition: { x: 16, y: 17 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -292,14 +294,14 @@ ipcMain.handle('settings:set', (_e, patch) => {
 
 /* ---------- Claude Code CLI bridge ---------- */
 const isWin = process.platform === 'win32';
-// Apps opened from Finder get a minimal PATH, so borrow the login shell's PATH once.
+// Apps opened from Finder or a Linux app menu get a minimal PATH, so borrow the login shell's PATH once.
 // Windows apps already get the full user PATH.
 let shellPath = null;
 function loginShellPath() {
   if (shellPath) return Promise.resolve(shellPath);
   if (isWin) return Promise.resolve((shellPath = process.env.PATH || ''));
   return new Promise((resolve) => {
-    const sh = process.env.SHELL || '/bin/zsh';
+    const sh = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
     execFile(sh, ['-ilc', 'printf "__P__%s__E__" "$PATH"'], { timeout: 8000 }, (_err, out) => {
       const m = /__P__(.*)__E__/.exec(out || '');
       shellPath = (m ? m[1] : '') || process.env.PATH || '';
@@ -315,7 +317,7 @@ async function resolveClaude() {
   const home = os.homedir();
   const candidates = [s.claudePath].concat(isWin
     ? [path.join(home, '.local', 'bin', 'claude.exe'), path.join(process.env.APPDATA || '', 'npm', 'claude.cmd')]
-    : [path.join(home, '.local/bin/claude'), path.join(home, '.claude/local/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude']
+    : [path.join(home, '.local/bin/claude'), path.join(home, '.claude/local/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', '/usr/bin/claude']
   ).filter(Boolean);
   for (const c of candidates) if (isExec(c)) return c;
   const p = await loginShellPath();
@@ -393,7 +395,7 @@ async function subscriptionCheck(bin) {
   let s = null;
   try { s = JSON.parse(r.out); } catch (e) { /* older CLI or not signed in */ }
   if (!s || !s.loggedIn) {
-    return { ok: false, error: 'Claude Code is not signed in. Open a terminal (Terminal on Mac, PowerShell on Windows), run "claude auth login", and sign in with your Claude account.' };
+    return { ok: false, error: 'Claude Code is not signed in. Open a terminal (Terminal on Mac, PowerShell on Windows, any terminal on Linux), run "claude auth login", and sign in with your Claude account.' };
   }
   if (s.authMethod !== 'claude.ai' || !s.subscriptionType) {
     return { ok: false, error: 'Claude Code is signed in with ' + (s.authMethod || 'an API key') + ', which is billed per use, so Floorplan Studio will not use it. Run "claude auth logout", then "claude auth login" and choose your Claude account.' };
@@ -521,7 +523,8 @@ ipcMain.handle('claude:install', async () => {
   const PATH = await loginShellPath();
   const cmd = isWin
     ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex'] }
-    : { file: '/bin/bash', args: ['-c', 'curl -fsSL https://claude.ai/install.sh | bash'] };
+    // Some Linux systems ship wget but not curl.
+    : { file: '/bin/bash', args: ['-c', 'set -o pipefail; u=https://claude.ai/install.sh; if command -v curl >/dev/null 2>&1; then curl -fsSL "$u"; elif command -v wget >/dev/null 2>&1; then wget -qO- "$u"; else echo "Install curl or wget first, then try again." >&2; exit 1; fi | bash'] };
   const r = await new Promise((resolve) => {
     let child;
     try {
